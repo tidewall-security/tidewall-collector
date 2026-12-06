@@ -684,38 +684,58 @@ def hook_definitions(hook_settings):
     }
 
 
+def verify_auth_context(auth_context):
+    home = auth_context / "config"
+    for path in (auth_context, home, auth_context / "home"):
+        owned(path)
+    auth = home / "auth.json"
+    require(
+        auth.is_file()
+        and auth == auth.resolve()
+        and not auth.stat().st_mode & 0o077
+        and auth.stat().st_uid == os.getuid(),
+        "fresh_codex_sign_in_required",
+    )
+    lock_modes = {"auth.lock": {0o600, 0o644}, "auth.json.lock": {0o600}}
+    known_entries = {
+        "auth.json",
+        "log",
+        "version.json",
+        ".install-id",
+        ".codex-global-state.json",
+        ".codex-global-state.json.bak",
+        "tmp",
+        "sqlite",
+        "models_cache.json",
+        "state_5.sqlite",
+        "state_5.sqlite-shm",
+        "state_5.sqlite-wal",
+    }
+    for entry in home.iterdir():
+        info = entry.lstat()
+        mode = stat.S_IMODE(info.st_mode)
+        if entry.name in lock_modes:
+            valid = (
+                stat.S_ISREG(info.st_mode)
+                and info.st_nlink == 1
+                and info.st_size == 0
+                and mode in lock_modes[entry.name]
+            )
+        else:
+            valid = entry.name in known_entries and (
+                stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)
+            )
+        require(
+            valid and info.st_uid == os.getuid() and not mode & 0o022,
+            "unexpected_auth_context_state",
+        )
+    return home
+
+
 def configure_client(stack, binary, root, work, hook_settings, observer, auth_context):
     live = observer is None
     if live:
-        home = auth_context / "config"
-        for path in (auth_context, home, auth_context / "home"):
-            owned(path)
-        auth = home / "auth.json"
-        require(
-            auth.is_file()
-            and auth == auth.resolve()
-            and not auth.stat().st_mode & 0o077
-            and auth.stat().st_uid == os.getuid(),
-            "fresh_codex_sign_in_required",
-        )
-        require(
-            {p.name for p in home.iterdir()}
-            <= {
-                "auth.json",
-                "log",
-                "version.json",
-                ".install-id",
-                ".codex-global-state.json",
-                ".codex-global-state.json.bak",
-                "tmp",
-                "sqlite",
-                "models_cache.json",
-                "state_5.sqlite",
-                "state_5.sqlite-shm",
-                "state_5.sqlite-wal",
-            },
-            "unexpected_auth_context_state",
-        )
+        home = verify_auth_context(auth_context)
         user_home = auth_context / "home"
     else:
         home = root / "config"

@@ -359,3 +359,53 @@ def test_native_handler_failure_blocks_before_http_without_policy_credit():
                 demo.verify_denial(
                     events, None, thread, turn, demo.BLOCK_REASON, 0, False
                 )
+
+
+@pytest.fixture
+def native_auth_context(tmp_path):
+    context = tmp_path / "isolated-auth"
+    context.mkdir(mode=0o700)
+    config = context / "config"
+    config.mkdir(mode=0o700)
+    (context / "home").mkdir(mode=0o700)
+    (config / "auth.json").touch(mode=0o600)
+    (config / "log").mkdir(mode=0o755)
+    (config / "tmp").mkdir(mode=0o755)
+    return context
+
+
+def test_native_login_empty_lock_files_are_accepted(native_auth_context):
+    config = native_auth_context / "config"
+    (config / "auth.lock").touch(mode=0o644)
+    (config / "auth.json.lock").touch(mode=0o600)
+    assert demo.verify_auth_context(native_auth_context) == config
+
+
+@pytest.mark.parametrize(
+    "entry, kind",
+    [
+        ("auth.lock", "symlink"),
+        ("auth.json.lock", "directory"),
+        ("auth.lock", "nonempty"),
+        ("auth.json.lock", "writable"),
+        ("hooks.json", "unknown"),
+        ("config.toml", "unknown"),
+        ("log", "symlink"),
+    ],
+)
+def test_auth_preflight_rejects_unsafe_entries(native_auth_context, entry, kind):
+    path = native_auth_context / "config" / entry
+    if kind == "symlink":
+        if path.is_dir():
+            path.rmdir()
+        path.symlink_to(native_auth_context / "config" / "auth.json")
+    elif kind == "directory":
+        path.mkdir()
+    elif kind == "nonempty":
+        path.write_bytes(b"not an empty lock")
+    else:
+        path.touch()
+        if kind == "writable":
+            path.chmod(0o666)
+    with pytest.raises(demo.QualificationError, match="unexpected_auth_context_state"):
+        demo.verify_auth_context(native_auth_context)
