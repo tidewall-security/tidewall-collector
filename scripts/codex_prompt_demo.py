@@ -44,6 +44,8 @@ BINARY = Path(
     "@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex"
 )
 BINARY_SHA = "5a636cfee64f3f39399a37ba9808fdeb737c6d90c5534dfa90deab7b8b9126c7"
+# Captured from the pinned binary in an empty local-provider context, before any turn.
+BUNDLED_SKILLS_SHA = "b5f8c954f620d1f01ddc24638c9fe22afff5558bc4d6dffdc2da4d8232c0b5f0"
 COLLECTOR_SOURCE = "004a01d56aaa54905d15fe07ff80e47167929973"
 SERVER_SOURCE = "ac8810c654712759b114e88360cb72568b997b12"
 DETECTOR_SHA = "d47671f52ad2d5e689aa6b1fade8a35ab4e19bacc620be3e94d6a78bc74db077"
@@ -684,6 +686,44 @@ def hook_definitions(hook_settings):
     }
 
 
+def verify_bundled_skills(root):
+    # Only the packaged .system tree may be present. Verify every path and byte,
+    # independently of Codex's marker, which can outlive edits to the tree.
+    require(
+        [entry.name for entry in root.iterdir()] == [".system"],
+        "unexpected_auth_context_state",
+    )
+    pending = [root / ".system"]
+    records = []
+    while pending:
+        path = pending.pop()
+        info = path.lstat()
+        require(
+            info.st_uid == os.getuid()
+            and not info.st_mode & 0o022
+            and len(records) + len(pending) < 128,
+            "unexpected_auth_context_state",
+        )
+        if stat.S_ISDIR(info.st_mode):
+            children = list(path.iterdir())
+            pending.extend(children)
+            digest = None
+        else:
+            require(
+                stat.S_ISREG(info.st_mode)
+                and info.st_nlink == 1
+                and info.st_size <= 65536,
+                "unexpected_auth_context_state",
+            )
+            digest = sha(path)
+        records.append([path.relative_to(root).as_posix(), digest])
+    records.sort(key=lambda record: record[0])
+    require(
+        hashlib.sha256(compact(records)).hexdigest() == BUNDLED_SKILLS_SHA,
+        "unexpected_auth_context_state",
+    )
+
+
 def verify_auth_context(auth_context):
     home = auth_context / "config"
     for path in (auth_context, home, auth_context / "home"):
@@ -697,6 +737,21 @@ def verify_auth_context(auth_context):
         "fresh_codex_sign_in_required",
     )
     lock_modes = {"auth.lock": {0o600, 0o644}, "auth.json.lock": {0o600}}
+    sqlite_files = {
+        base + suffix
+        for base in (
+            "state_5.sqlite",
+            "memories_1.sqlite",
+            "queue_1.sqlite",
+            "goals_1.sqlite",
+            "logs_2.sqlite",
+        )
+        for suffix in ("", "-wal", "-shm")
+    }
+    runtime_markers = {
+        "installation_id": (36, {0o600, 0o644}),
+        ".sandbox_migration": (3, {0o600}),
+    }
     known_entries = {
         "auth.json",
         "log",
@@ -707,9 +762,6 @@ def verify_auth_context(auth_context):
         "tmp",
         "sqlite",
         "models_cache.json",
-        "state_5.sqlite",
-        "state_5.sqlite-shm",
-        "state_5.sqlite-wal",
     }
     for entry in home.iterdir():
         info = entry.lstat()
@@ -721,6 +773,18 @@ def verify_auth_context(auth_context):
                 and info.st_size == 0
                 and mode in lock_modes[entry.name]
             )
+        elif entry.name in sqlite_files:
+            valid = stat.S_ISREG(info.st_mode) and mode == 0o600
+        elif entry.name in runtime_markers:
+            size, modes = runtime_markers[entry.name]
+            valid = (
+                stat.S_ISREG(info.st_mode)
+                and info.st_nlink == 1
+                and info.st_size == size
+                and mode in modes
+            )
+        elif entry.name == "skills":
+            valid = stat.S_ISDIR(info.st_mode)
         else:
             valid = entry.name in known_entries and (
                 stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)
@@ -729,6 +793,8 @@ def verify_auth_context(auth_context):
             valid and info.st_uid == os.getuid() and not mode & 0o022,
             "unexpected_auth_context_state",
         )
+        if entry.name == "skills":
+            verify_bundled_skills(entry)
     return home
 
 

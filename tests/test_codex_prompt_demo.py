@@ -314,6 +314,7 @@ def test_native_handler_failure_blocks_before_http_without_policy_credit():
                 },
             )
             assert start["modelProvider"] == "local-observer"
+            demo.verify_bundled_skills(root / "config" / "skills")
             thread = start["thread"]["id"]
             turn, events = client.turn(thread, "Synthetic failure guard check")
             (started,) = [
@@ -409,3 +410,100 @@ def test_auth_preflight_rejects_unsafe_entries(native_auth_context, entry, kind)
             path.chmod(0o666)
     with pytest.raises(demo.QualificationError, match="unexpected_auth_context_state"):
         demo.verify_auth_context(native_auth_context)
+
+
+def test_native_runtime_artifacts_allow_reusing_isolated_auth(native_auth_context):
+    config = native_auth_context / "config"
+    for entry in (
+        "state_5.sqlite",
+        "memories_1.sqlite",
+        "queue_1.sqlite",
+        "goals_1.sqlite",
+        "logs_2.sqlite",
+    ):
+        for suffix in ("", "-wal", "-shm"):
+            (config / (entry + suffix)).touch(mode=0o600)
+    (config / "installation_id").write_bytes(b"x" * 36)
+    migration = config / ".sandbox_migration"
+    migration.write_bytes(b"x" * 3)
+    migration.chmod(0o600)
+    assert demo.verify_auth_context(native_auth_context) == config
+
+
+@pytest.mark.parametrize(
+    "entry, kind",
+    [
+        ("unrecognized_1.sqlite", "regular"),
+        ("memories_1.sqlite-wal", "symlink"),
+        ("queue_1.sqlite", "directory"),
+        ("logs_2.sqlite", "public-write"),
+        ("installation_id", "short"),
+        (".sandbox_migration", "short"),
+        ("skills", "symlink"),
+    ],
+)
+def test_auth_context_rejects_unexpected_runtime_artifacts(
+    native_auth_context, entry, kind
+):
+    path = native_auth_context / "config" / entry
+    if kind == "symlink":
+        path.symlink_to(native_auth_context / "config" / "auth.json")
+    elif kind == "directory":
+        path.mkdir()
+    else:
+        path.touch(mode=0o600)
+        if kind == "public-write":
+            path.chmod(0o666)
+    with pytest.raises(demo.QualificationError, match="unexpected_auth_context_state"):
+        demo.verify_auth_context(native_auth_context)
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "user-skill", "nested-symlink", "nested-writable", "changed-bytes"]
+)
+def test_only_pristine_bundled_skill_tree_is_accepted(
+    native_auth_context, monkeypatch, fault
+):
+    import hashlib
+
+    skills = native_auth_context / "config" / "skills"
+    system = skills / ".system"
+    system.mkdir(parents=True)
+    sample = system / "review-agent"
+    sample.mkdir()
+    body = sample / "SKILL.md"
+    body.write_bytes(b"synthetic bundled test content")
+    # Use a tiny bundle fixture; the actual native test exercises the pinned release tree.
+    records = [
+        [".system", None],
+        [".system/review-agent", None],
+        [
+            ".system/review-agent/SKILL.md",
+            hashlib.sha256(body.read_bytes()).hexdigest(),
+        ],
+    ]
+    monkeypatch.setattr(
+        demo,
+        "BUNDLED_SKILLS_SHA",
+        hashlib.sha256(json.dumps(records, separators=(",", ":")).encode()).hexdigest(),
+        raising=False,
+    )
+    if fault == "user-skill":
+        (skills / "extra").mkdir()
+    elif fault == "nested-symlink":
+        body.unlink()
+        body.symlink_to(native_auth_context / "config" / "auth.json")
+    elif fault == "nested-writable":
+        body.chmod(0o666)
+    elif fault == "changed-bytes":
+        body.write_bytes(b"changed")
+    if fault is None:
+        assert (
+            demo.verify_auth_context(native_auth_context)
+            == native_auth_context / "config"
+        )
+    else:
+        with pytest.raises(
+            demo.QualificationError, match="unexpected_auth_context_state"
+        ):
+            demo.verify_auth_context(native_auth_context)

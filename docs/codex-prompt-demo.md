@@ -58,7 +58,7 @@ env -i PATH=/opt/homebrew/bin:/usr/bin:/bin HOME="$AUTH_CONTEXT/home" \
   "$CODEX_BINARY" login --device-auth
 ```
 
-From the Collector checkout, use the same artifact arguments and select `--mode live --auth-context "$AUTH_CONTEXT" --case benign`, then `report` and `outage`. Give each run its own receipt path. The auth files stay in the original dedicated context. Native sign-in can also leave empty `auth.lock` and `auth.json.lock` files. Preflight checks their ownership, type, mode, and size without reading them. The oracle creates transient hook and config files there with exclusive file creation and cleans up its files afterward.
+From the Collector checkout, use the same artifact arguments and select `--mode live --auth-context "$AUTH_CONTEXT" --case benign`, then `report` and `outage`. Give each run its own receipt path. The auth files stay in the original dedicated context. Native sign-in can also leave empty `auth.lock` and `auth.json.lock` files. Preflight checks their ownership, type, mode, and size without reading them. Repeated cases accept the exact 0.174.0 SQLite runtime filenames and marker files observed from native startup. The native binary also materializes its bundled `skills/.system` tree. Preflight checks that tree against the pinned binary's package contents and rejects added or changed skills. Bundled skills can remain visible to Codex, while PreToolUse denies tool calls and the admission verifier requires zero tool events. The oracle creates transient hook and config files there with exclusive file creation and cleans up its files afterward.
 
 | Case | Required evidence |
 | --- | --- |
