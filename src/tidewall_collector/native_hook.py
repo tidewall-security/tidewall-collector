@@ -89,7 +89,16 @@ def _diagnostic(code):
         pass
 
 
-def run(stdin, stdout, *, backend, session_config, clock=time.monotonic, started=None):
+def run(
+    stdin,
+    stdout,
+    *,
+    backend,
+    session_config,
+    clock=time.monotonic,
+    started=None,
+    profile=wire.PROFILE,
+):
     deadline = (clock() if started is None else started) + BUDGET
     transport_end = deadline - OUTPUT_RESERVE
     state = row = auth = None
@@ -98,6 +107,8 @@ def run(stdin, stdout, *, backend, session_config, clock=time.monotonic, started
             state = NativeState(backend, session_config)
             try:
                 with state.open() as session:
+                    if session.config["native_profile"] != profile:
+                        raise BackendError("profile_mismatch")
                     row = session.reserve_invocation()
                     auth = session.authority()
                 event = _read(stdin, transport_end, clock)
@@ -106,13 +117,13 @@ def run(stdin, stdout, *, backend, session_config, clock=time.monotonic, started
                 with state.open(auth.owner, auth.generation) as session:
                     if session.authority() != auth:
                         raise BackendError("stale_authority")
-                    session.check_event(event)
+                    session.check_event(event, auth)
                 metadata = dict(
                     version=1,
                     occurrence_id=row["occurrence_id"],
-                    agent="claude-code",
-                    native_profile=wire.PROFILE,
-                    agent_version=wire.VERSION,
+                    agent=auth.agent,
+                    native_profile=auth.profile,
+                    agent_version=auth.agent_version,
                     session_token=auth.session_token,
                 )
                 request = dict(
@@ -153,7 +164,7 @@ def run(stdin, stdout, *, backend, session_config, clock=time.monotonic, started
                     session.authority()
                     if reply["returned_action"] == "deny":
                         _, directive = native_response(
-                            "claude-code",
+                            auth.agent,
                             "UserPromptSubmit",
                             "deny",
                             "Blocked by Tidewall policy",

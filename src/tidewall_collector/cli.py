@@ -11,6 +11,7 @@ import sys
 import time
 from uuid import UUID
 
+from . import native_contract as wire
 from .state import QueueError, QueueState
 from .tidewall_backend import BackendError, RECOVERY_WARNING, TidewallBackend
 
@@ -64,6 +65,7 @@ def main(argv: list[str] | None = None) -> int:
         "offboard",
         "prepare-native-session",
         "claude-hook",
+        "codex-hook",
         "report-native",
     ):
         p = subs.add_parser(
@@ -77,13 +79,21 @@ def main(argv: list[str] | None = None) -> int:
             action="store_true",
             help="Permit literal loopback HTTP for an isolated fixture receiver.",
         )
-        if cmd in ("prepare-native-session", "claude-hook", "report-native"):
+        if cmd in (
+            "prepare-native-session",
+            "claude-hook",
+            "codex-hook",
+            "report-native",
+        ):
             p.add_argument("--session-config", type=Path, required=True)
         if cmd == "prepare-native-session":
             p.add_argument("--session-id-fd", type=int, required=True)
             p.add_argument("--grant-fd", type=int)
             p.add_argument("--cwd", type=Path, required=True)
             p.add_argument("--agent-version", required=True)
+            p.add_argument(
+                "--native-profile", choices=wire.SOURCE_PROFILES, default=wire.PROFILE
+            )
             p.add_argument("--capture", action="store_true")
             p.add_argument(
                 "--new-session",
@@ -121,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         back = TidewallBackend(
             args.state_root, fixture_loopback=args.fixture_loopback_http
         )
-        if args.command == "claude-hook":
+        if args.command in ("claude-hook", "codex-hook"):
             from . import native_hook
 
             return native_hook.run(
@@ -131,9 +141,11 @@ def main(argv: list[str] | None = None) -> int:
                 session_config=args.session_config,
                 clock=time.monotonic,
                 started=started,
+                profile=wire.CODEX_PROFILE
+                if args.command == "codex-hook"
+                else wire.PROFILE,
             )
         if args.command in ("prepare-native-session", "report-native"):
-            from . import native_contract as wire
             from .native_state import NativeState
 
             native = NativeState(back, args.session_config)
@@ -160,6 +172,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.capture,
                     grant,
                     new_session=args.new_session,
+                    profile=args.native_profile,
                 )
                 print(json.dumps(dict(session_token=token)))
             else:
