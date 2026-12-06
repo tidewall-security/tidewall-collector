@@ -1,25 +1,25 @@
 # Tidewall Collector
 
-Tidewall Collector is a private Python package for projecting explicitly
-selected Claude Code fixtures into the Tidewall v1 metadata format. The current
-fixture capability covers Claude JSONL transcript observations and supplied
-`UserPromptSubmit`, `PreToolUse`, and `PostToolUse` hook payloads.
+Tidewall Collector is a Python and POSIX source preview for sending selected agent observations to Tidewall Server. It supports two workflows.
 
-The projection carries an allowlisted event kind, provenance, availability,
-gaps and optional verified metadata. Session, tool call, record, stream and
-parser identities are projected with an enrollment-local HMAC key. Transcript
-and hook rows can correlate through the same native IDs within that enrollment.
-Prompt bodies, tool arguments and results, file paths, URLs, and raw identifiers
-stay in transient input.
+| Workflow | What you can try |
+| --- | --- |
+| Synthetic Claude Code fixtures | Import a selected transcript and hook fixture, then ship allowlisted metadata and collector health counters. The fixture path does not assess or block prompts. |
+| Native Codex prompt hook | Run the qualified prompt assessment demo with Codex CLI 0.174.0 on macOS arm64, CPython 3.13.14, and the standalone Qwen detector on Apple MPS. Try the model-based block without signing in. A separate isolated sign-in enables the live benign, report-only, and classifier-outage cases. [Codex quickstart](docs/codex-quickstart.md) · [Historical qualification](docs/codex-prompt-demo.md) |
 
-An explicitly enrolled collector can ship this metadata and its health counters
-directly to one approved Tidewall origin. The operator selects the synthetic
-inputs and runs each pass. The package uses the Python standard library and
-POSIX file descriptors and locking. The cross-process fixture workflow has been
-verified on macOS. Live agent integrations, unattended collection, enforcement
-and assessment are outside this fixture release.
+Both workflows default to metadata-only collection. Session, tool call, record, stream, and parser identities use an enrollment-local HMAC key. Transcript and hook rows can correlate through the same native IDs within one enrollment. The fixture projection carries allowlisted event kinds, provenance, availability, gaps, and optional verified metadata. Prompt bodies, tool arguments and results, file paths, URLs, and raw identifiers stay in transient fixture input.
 
-## Install the private wheel
+Sending a selected prompt for transient assessment requires both an administrator-issued capture grant bound to the device and session and a local `--capture` opt-in. The Collector sends the bounded assessment request to the approved [Tidewall Server](https://github.com/tidewall-security/tidewall-server). The Server evaluates policy and calls the separate [Qwen detector](https://github.com/tidewall-security/tidewall-detector) using its own classifier credentials. The result supports the qualified Codex prompt hook’s admission or blocking decision. Model scores are uncalibrated.
+
+The preview scope is explicitly selected fixtures and selected native prompt submissions. It covers prompt admission and blocking in the documented Codex setup. Unattended transcript scanning, tool execution, operating-system command execution, and production performance are outside that qualification.
+
+## Enrollment and offboarding
+
+Use `enrol` with a protected registration descriptor. A policy administrator approves the device using its confirmation code. For fixtures, use `fixture` and `ship` to collect and deliver the selected metadata. Use `status` to inspect local progress. For native sessions, follow the [Server operations guide](https://github.com/tidewall-security/tidewall-server/blob/main/docs/operations/native-prompt-assessment.md) for metadata-only setup, capture consent and capture withdrawal.
+
+Revoke the native capture grant to withdraw Server authorization for the selected session. Revoke the device at the Server to stop new writes from that enrollment. Run `offboard --state-root "$STATE_ROOT" --device-id "$DEVICE_ID"` to erase the corresponding local credentials, pseudonym key, queue, and local collection state. Server history deletion is a separate administrative action. See [Recover or offboard a device](#recover-or-offboard-a-device).
+
+## Build and install the Collector wheel
 
 From this checkout, use a Python 3.13 or later build environment containing pip,
 setuptools 77 or later and wheel. The POSIX runtime needs a Python SQLite
@@ -170,6 +170,6 @@ Selected public OpenAIDR source and its upstream record are under
 [vendor/openaidr](vendor/openaidr). See the [source lock](vendor/openaidr/source-lock.json)
 for upstream paths, hashes and local modifications.
 
-## Licence
+## Licence and contributions
 
-Apache 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache 2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE), and the [vendored OpenAIDR source and licence](vendor/openaidr). The [source lock](vendor/openaidr/source-lock.json) identifies upstream paths, hashes and local changes. See [CONTRIBUTING](CONTRIBUTING.md) for development and bug reporting, and [SECURITY](SECURITY.md) for vulnerability reports.

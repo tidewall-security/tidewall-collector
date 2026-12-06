@@ -1,6 +1,6 @@
 # Contributing to Tidewall Collector
 
-Issues and pull requests are welcome for the Python/POSIX fixture collector.
+Issues and pull requests are welcome for the Python/POSIX Collector source preview.
 
 ## Code of Conduct
 
@@ -59,7 +59,7 @@ its native `.venv` and run the suite again.
 TIDEWALL_SERVER_ROOT="$SERVER_CHECKOUT" python -m pytest -q
 ```
 
-The README includes the private wheel installation and fixture workflow.
+The README includes the wheel installation, fixture workflow, and native Codex preview.
 Preserve Apache 2.0 attribution in LICENSE, NOTICE and the vendored source
 lock when changing extracted upstream code. [Development and installation](README.md)
 
