@@ -11,24 +11,37 @@ for the four cases run with the earlier Collector wheel.
 
 ## Prepare a private workspace
 
-Use Git and [uv 0.11.21](https://docs.astral.sh/uv/getting-started/installation/).
-You can reuse that version of uv and an existing CPython 3.13.14 installation.
-To obtain CPython, run `uv python install 3.13.14` and select its path with
-`uv python find --managed-python 3.13.14`. If acquiring Codex through npm,
-install [Node.js and npm](https://nodejs.org/en/download). Run the blocks in
-order in the same shell. Set `PYTHON_31314` to the absolute path to the selected
-CPython executable.
+Use Git and run the blocks in order in the same shell. The setup reuses
+[uv 0.11.21](https://pypi.org/project/uv/0.11.21/) if it is already on your
+path. Otherwise, it uses an existing Python 3.8 or later with `venv` and
+`pip` support, available as `python3`, to install the exact uv version in a
+private tools environment. To reuse CPython 3.13.14, set `PYTHON_31314` to
+its absolute executable path. Otherwise, uv installs that version inside
+the preview directory. If acquiring Codex through npm, install
+[Node.js and npm](https://nodejs.org/en/download).
 
 ```sh
 set -eu
 umask 077
 test "$(uname -m)" = arm64
 test "$(uname -s)" = Darwin
-uv --version | grep -Eq '^uv 0\.11\.21([[:space:]]|$)'
-"$PYTHON_31314" -c 'import sqlite3,sys; assert sys.version_info[:3] == (3,13,14) and hasattr(sqlite3.Connection, "serialize")'
 PREVIEW_ROOT="$(mktemp -d /private/tmp/twp-XXXXXXXX)"
 PREVIEW_ROOT="$(cd "$PREVIEW_ROOT" && pwd -P)"
 chmod 700 "$PREVIEW_ROOT"
+
+UV_BIN=uv
+if ! command -v uv >/dev/null 2>&1 || ! uv --version | grep -Eq '^uv 0\.11\.21([[:space:]]|$)'; then
+  python3 -m venv "$PREVIEW_ROOT/tools"
+  "$PREVIEW_ROOT/tools/bin/python" -m pip install 'uv==0.11.21'
+  UV_BIN="$PREVIEW_ROOT/tools/bin/uv"
+fi
+"$UV_BIN" --version | grep -Eq '^uv 0\.11\.21([[:space:]]|$)'
+if [ -z "${PYTHON_31314:-}" ]; then
+  UV_PYTHON_INSTALL_DIR="$PREVIEW_ROOT/python" "$UV_BIN" python install --no-bin 3.13.14
+  PYTHON_31314="$(UV_PYTHON_INSTALL_DIR="$PREVIEW_ROOT/python" "$UV_BIN" python find --managed-python 3.13.14)"
+fi
+"$PYTHON_31314" -c 'import sqlite3,sys; assert sys.version_info[:3] == (3,13,14) and hasattr(sqlite3.Connection, "serialize")'
+
 COLLECTOR_REPO="$PREVIEW_ROOT/collector"
 SERVER="$PREVIEW_ROOT/server"
 PRIVATE_OUTPUT="$PREVIEW_ROOT/receipts"
@@ -44,7 +57,7 @@ BUILD_PY="$PREVIEW_ROOT/build/bin/python"
 "$BUILD_PY" -m pip install 'pip==26.1.2' 'setuptools==84.2.1' 'wheel==0.48.0' 'packaging==26.3'
 (
   cd "$SERVER"
-  UV_PROJECT_ENVIRONMENT="$SERVER/.venv" uv sync --locked --no-dev --python "$PYTHON_31314"
+  UV_PROJECT_ENVIRONMENT="$SERVER/.venv" "$UV_BIN" sync --locked --no-dev --python "$PYTHON_31314"
 )
 ```
 
@@ -150,7 +163,15 @@ test -x "$CODEX_BINARY"
 printf '%s  %s\n' \
   5a636cfee64f3f39399a37ba9808fdeb737c6d90c5534dfa90deab7b8b9126c7 \
   "$CODEX_BINARY" | shasum -a 256 -c -
-test "$("$CODEX_BINARY" --version)" = 'codex-cli 0.174.0'
+CODEX_CHECK="$PREVIEW_ROOT/codex-version"
+mkdir "$CODEX_CHECK" "$CODEX_CHECK/home" "$CODEX_CHECK/config" "$CODEX_CHECK/tmp"
+(
+  cd "$CODEX_CHECK"
+  version="$(env -i PATH=/usr/bin:/bin HOME="$CODEX_CHECK/home" \
+    CODEX_HOME="$CODEX_CHECK/config" TMPDIR="$CODEX_CHECK/tmp" \
+    "$CODEX_BINARY" --version)"
+  test "$version" = 'codex-cli 0.174.0'
+)
 ```
 
 ## Verify a local denial
