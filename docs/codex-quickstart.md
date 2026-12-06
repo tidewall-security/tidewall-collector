@@ -82,12 +82,15 @@ COLLECTOR="$PREVIEW_ROOT/runtime/bin/tidewall-collector"
 mkdir "$PREVIEW_ROOT/src" "$PREVIEW_ROOT/dist"
 git -C "$COLLECTOR_REPO" cat-file -e "$COLLECTOR_BUILD_REV^{commit}"
 git -C "$COLLECTOR_REPO" archive -o "$PREVIEW_ROOT/collector.tar" "$COLLECTOR_BUILD_REV"
-tar -xf "$PREVIEW_ROOT/collector.tar" -C "$PREVIEW_ROOT/src"
 
 (
   export SOURCE_DATE_EPOCH=315532800 PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1
-  "$BUILD_PY" -m pip wheel --no-deps --no-cache-dir --no-build-isolation \
-    --wheel-dir "$PREVIEW_ROOT/dist" "$PREVIEW_ROOT/src"
+  (
+    umask 022
+    tar -xf "$PREVIEW_ROOT/collector.tar" -C "$PREVIEW_ROOT/src"
+    "$BUILD_PY" -m pip wheel --no-deps --no-cache-dir --no-build-isolation \
+      --wheel-dir "$PREVIEW_ROOT/dist" "$PREVIEW_ROOT/src"
+  )
   printf '%s  %s\n' "$COLLECTOR_SHA" "$COLLECTOR_WHEEL" | shasum -a 256 -c -
   "$PYTHON_31314" -m venv --without-pip "$PREVIEW_ROOT/runtime"
   "$BUILD_PY" -m pip --python "$PREVIEW_ROOT/runtime/bin/python" \
@@ -96,8 +99,10 @@ tar -xf "$PREVIEW_ROOT/collector.tar" -C "$PREVIEW_ROOT/src"
 "$COLLECTOR" --help
 ```
 
-Keep the runtime at its short physical path. The pip-generated launcher points
-directly to its pipless interpreter.
+The extraction and build subshell sets `umask 022` because file modes affect
+the wheel digest. The workspace stays mode 0700, and the install uses the
+original private umask. Keep the runtime at its short physical path. The
+pip-generated launcher points directly to its pipless interpreter.
 
 ## Install the detector and select verified weights
 
