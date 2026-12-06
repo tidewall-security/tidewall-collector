@@ -507,3 +507,15 @@ def test_only_pristine_bundled_skill_tree_is_accepted(
             demo.QualificationError, match="unexpected_auth_context_state"
         ):
             demo.verify_auth_context(native_auth_context)
+
+
+@pytest.mark.parametrize(
+    "entry", ["memories_1.sqlite", "queue_1.sqlite-wal", "goals_1.sqlite-shm"]
+)
+def test_auth_preflight_rejects_linked_database_files(native_auth_context, entry):
+    external = native_auth_context.parent / "unrelated-file"
+    external.touch(mode=0o600)
+    owned_entry = native_auth_context / "config" / entry
+    os.link(external, owned_entry)
+    with pytest.raises(demo.QualificationError, match="unexpected_auth_context_state"):
+        demo.verify_auth_context(native_auth_context)

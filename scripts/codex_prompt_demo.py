@@ -774,7 +774,7 @@ def verify_auth_context(auth_context):
                 and mode in lock_modes[entry.name]
             )
         elif entry.name in sqlite_files:
-            valid = stat.S_ISREG(info.st_mode) and mode == 0o600
+            valid = stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and mode == 0o600
         elif entry.name in runtime_markers:
             size, modes = runtime_markers[entry.name]
             valid = (
