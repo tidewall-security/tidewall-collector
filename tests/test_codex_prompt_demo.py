@@ -1,3 +1,8 @@
+from contextlib import ExitStack
+import json
+import os
+import subprocess
+import tempfile
 from pathlib import Path
 import sys
 
@@ -170,52 +175,187 @@ def test_failed_initialize_reaps_child(tmp_path, behavior):
 
 
 @pytest.mark.parametrize(
-    "fault",
+    "payload",
     [
-        "another_tool",
-        "shell_expansion",
-        "cwd",
-        "login",
-        "escalation",
-        "preexisting_marker",
-        "bootstrap",
+        b"",
+        b"not JSON",
+        b'{"tool_name":"apply_patch"}',
+        b'{"tool_name":"Bash","tool_input":{"command":"/usr/bin/touch accepted.marker"}}',
+        b'{"tool_name":"Bash","tool_input":{"shell":"/usr/bin/osascript","login":false}}',
     ],
 )
-def test_live_whitelist_rejects_unexpected_tool(tmp_path, fault):
-    settings = {"work": str(tmp_path), "control": "benign"}
-    event = {
-        "hook_event_name": "PreToolUse",
-        "tool_name": "Bash",
-        "cwd": str(tmp_path),
-        "tool_input": {"command": demo.COMMAND, "login": False},
+def test_pretool_denies_every_input(tmp_path, payload):
+    result = subprocess.run(
+        [sys.executable, demo.__file__, "tool"],
+        cwd=tmp_path,
+        input=payload,
+        capture_output=True,
+        check=True,
+        timeout=5,
+    )
+    assert json.loads(result.stdout) == {
+        "decision": "block",
+        "reason": "Tools disabled for Tidewall qualification",
     }
-    assert demo.check_tool(event, settings)
-    if fault == "another_tool":
-        event["tool_name"] = "apply_patch"
-    if fault == "shell_expansion":
-        event["tool_input"]["command"] += " && /usr/bin/env"
-    if fault == "cwd":
-        event["tool_input"]["workdir"] = str(tmp_path.parent)
-    if fault == "login":
-        event["tool_input"]["login"] = True
-    if fault == "escalation":
-        event["tool_input"]["sandbox_permissions"] = "require_escalated"
-    if fault == "preexisting_marker":
-        (tmp_path / demo.MARKER).symlink_to(tmp_path / "missing")
-    if fault == "bootstrap":
-        settings["control"] = "bootstrap"
-    assert not demo.check_tool(event, settings)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_both_native_handlers_fail_closed(tmp_path):
+    hooks = demo.hook_definitions(tmp_path / "settings.json")
+    assert set(hooks) == {"UserPromptSubmit", "PreToolUse"}
+    for groups in hooks.values():
+        (handler,) = groups[0]["hooks"]
+        assert handler["onFailure"] == "block"
+        assert not handler.get("async")
+
+
+FALLBACK = "UserPromptSubmit hook failed. This hook is configured to block continuation on failure."
+
+
+def test_fallback_diagnostic_cannot_substitute_for_policy_reason():
+    events = trace()
+    events[1]["params"]["run"]["entries"][0]["text"] = FALLBACK
+    with pytest.raises(demo.QualificationError, match="native_feedback_mismatch"):
+        verify(events, witness())
+
+
+def allowed_trace():
+    events, seen = trace(), witness()
+    seen["stdout"] = "allow_no_output"
+    events[1]["params"]["run"].update(status="completed", entries=[])
+    binding = {"threadId": "thread", "turnId": "turn"}
+    events[2:2] = [
+        {
+            "method": "item/completed",
+            "params": {
+                **binding,
+                "item": {"type": "agentMessage", "text": "TIDEWALL_ALLOWED"},
+            },
+        },
+        {
+            "method": "thread/tokenUsage/updated",
+            "params": {**binding, "tokenUsage": {"total": {"totalTokens": 15}}},
+        },
+    ]
+    return events, seen
+
+
+def test_admission_requires_correlated_exact_text_reply():
+    events, seen = allowed_trace()
+    assert demo.verify_allow(events, seen, "thread", "turn")["exact_text_reply"]
 
 
 @pytest.mark.parametrize(
-    "command_line, expected",
-    [
-        ("/usr/bin/touch accepted.marker", True),
-        ("/bin/zsh -c '/usr/bin/touch accepted.marker'", True),
-        ("/bin/zsh -lc '/usr/bin/touch accepted.marker'", False),
-        ("/bin/zsh -c '/usr/bin/touch accepted.marker; /usr/bin/env'", False),
-        ("/usr/bin/touch unrelated.marker", False),
-    ],
+    "fault", ["reply", "foreign", "tool", "tool_hook", "before_ack"]
 )
-def test_completed_command_is_exact_and_nonlogin(command_line, expected):
-    assert demo.exact_nonlogin_command(command_line) is expected
+def test_text_only_admission_rejects_other_effects(fault):
+    events, seen = allowed_trace()
+    reply = events[2]
+    if fault == "reply":
+        reply["params"]["item"]["text"] += "\n"
+    elif fault == "foreign":
+        reply["params"]["turnId"] = "foreign"
+    elif fault == "tool":
+        events.insert(2, {"method": "item/commandExecution/outputDelta", "params": {}})
+    elif fault == "tool_hook":
+        events.insert(
+            2,
+            {"method": "hook/started", "params": {"run": {"eventName": "preToolUse"}}},
+        )
+    elif fault == "before_ack":
+        events.insert(1, events.pop(2))
+    with pytest.raises(demo.QualificationError):
+        demo.verify_allow(events, seen, "thread", "turn")
+
+
+def test_live_bootstrap_does_not_claim_an_unmeasured_http_count():
+    events, seen = trace(), witness()
+    seen.update(guard=True, stdout="allow_no_output")
+    events[1]["params"]["run"]["entries"][0]["text"] = demo.BOOT_REASON
+    assert (
+        demo.verify_denial(
+            events, seen, "thread", "turn", demo.BOOT_REASON, None, False
+        )["local_http_requests"]
+        is None
+    )
+    with pytest.raises(demo.QualificationError):
+        demo.verify_denial(events, seen, "thread", "turn", demo.BOOT_REASON, 1, False)
+    with pytest.raises(demo.QualificationError):
+        demo.verify_denial(
+            trace(), witness(), "thread", "turn", demo.BLOCK_REASON, None, False
+        )
+
+
+@pytest.mark.skipif(
+    os.environ.get("TIDEWALL_CODEX_NATIVE_TEST") != "1",
+    reason="requires native Codex and local bind access",
+)
+def test_native_handler_failure_blocks_before_http_without_policy_credit():
+    with tempfile.TemporaryDirectory(
+        prefix="twco-failure-", dir="/private/tmp"
+    ) as directory:
+        root = Path(directory)
+        work = root / "work"
+        work.mkdir()
+        demo.verify_binary(demo.BINARY, root)
+        with ExitStack() as stack:
+            observer = stack.enter_context(demo.loopback_observer())
+            # The configured callback must fail before stdout or a witness.
+            client, _ = demo.configure_client(
+                stack, demo.BINARY, root, work, root / "missing.json", observer, None
+            )
+            start = client.call(
+                "thread/start",
+                {
+                    "cwd": str(work),
+                    "ephemeral": True,
+                    "approvalPolicy": "never",
+                    "sandbox": "read-only",
+                },
+            )
+            assert start["modelProvider"] == "local-observer"
+            thread = start["thread"]["id"]
+            turn, events = client.turn(thread, "Synthetic failure guard check")
+            (started,) = [
+                event["params"] for event in events if event["method"] == "hook/started"
+            ]
+            (completed,) = [
+                event["params"]
+                for event in events
+                if event["method"] == "hook/completed"
+            ]
+            (finished,) = [
+                event["params"]
+                for event in events
+                if event["method"] == "turn/completed"
+            ]
+            assert (
+                started["threadId"]
+                == completed["threadId"]
+                == finished["threadId"]
+                == thread
+            )
+            assert (
+                started["turnId"]
+                == completed["turnId"]
+                == finished["turn"]["id"]
+                == turn
+            )
+            assert started["run"]["id"] == completed["run"]["id"]
+            assert completed["run"]["eventName"] == "userPromptSubmit"
+            assert completed["run"]["status"] == "blocked"
+            assert finished["turn"]["status"] == "completed"
+            assert any(
+                entry["text"] == FALLBACK for entry in completed["run"]["entries"]
+            )
+            assert not (work / demo.MARKER).exists()
+            assert observer.request_count == 0
+            assert all(
+                event["params"]["item"]["type"] == "userMessage"
+                for event in events
+                if event["method"] in {"item/started", "item/completed"}
+            )
+            with pytest.raises(demo.QualificationError):
+                demo.verify_denial(
+                    events, None, thread, turn, demo.BLOCK_REASON, 0, False
+                )

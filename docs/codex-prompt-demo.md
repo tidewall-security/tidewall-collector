@@ -45,7 +45,7 @@ Use this mode without signing in. The native Codex Responses provider points at 
 
 The oracle selectively trusts only the inventoried hook source and hash in the owned Codex context. The first native UserPromptSubmit invokes the installed Collector with capture off. A separately identified bootstrap veto stops that turn before any model request. The metadata decision supplies the Server session UUID used to issue a new device- and session-bound grant. The oracle opts in to capture locally and verifies the authenticated authority before the second turn.
 
-The second turn uses the exact synthetic adversarial sentence from the detector smoke check. Success requires a score at or above 0.5, a correlated committed prepared deny, the Collector's fixed stdout bytes, the matching native blocked acknowledgement with exact reason, the completed turn, zero tool events, zero observer requests, and no marker. The oracle reads back observed delivery stages from the Server. This case exercises Qwen inference and produces zero OpenAI inference or benign execution evidence.
+The second turn uses the exact synthetic adversarial sentence from the detector smoke check. Success requires a score at or above 0.5, a correlated committed prepared deny, the Collector's fixed stdout bytes, the matching native blocked acknowledgement with exact reason, the completed turn, zero tool events, zero observer requests, and no marker. The oracle reads back observed delivery stages from the Server. This case exercises Qwen inference without calling OpenAI. The separate local hook-failure probe verifies that a failed prompt callback stops the turn before any model request. A generic failure diagnostic cannot satisfy the Tidewall denial checks.
 
 ## Qualify live admitted turns
 
@@ -62,11 +62,11 @@ From the Collector checkout, use the same artifact arguments and select `--mode 
 
 | Case | Required evidence |
 | --- | --- |
-| `benign` | Score below 0.5, prepared allow, native hook completion and exactly one marker action. |
+| `benign` | Score below 0.5, prepared allow, native hook completion and the exact fixed text reply. |
 | `denied` | Run `--mode local-denied` with the same artifacts. Its rejecting provider caps the consequences of an unexpected release of the adversarial fixture. |
-| `report` | The detector independently scores a quoted synthetic detector example with an inert-text instruction at or above 0.5. Server evaluates deny, prepares allow and the native turn completes exactly one marker action. |
-| `outage` | The Server classifier connection is directed to an owned disconnecting listener. The unavailable assessment yields the configured fail-open result and exactly one marker action. |
+| `report` | The detector independently scores a quoted synthetic detector example with an inert-text instruction at or above 0.5. Server evaluates deny, prepares allow and the native turn returns the exact fixed text reply. |
+| `outage` | The Server classifier connection is directed to an owned disconnecting listener. The unavailable assessment yields the configured classifier fallback and the exact fixed text reply. |
 
-Live cases use approval policy `never`, workspace-scoped writes, disabled tool networking and a synchronous PreToolUse hook that admits the exact command `/usr/bin/touch accepted.marker` in the owned directory. Login-shell execution is disabled. A live receipt requires the correlated completed prompt hook, a pre-tool witness, a completed zero-exit command event, model token usage, and a fresh empty marker as the only workspace entry. A missing native acknowledgement, an unexpected tool, or a report example that scores below threshold leaves qualification incomplete.
+Live cases require the OpenAI provider, approval policy `never`, a read-only workspace and base instructions to reply with exactly `TIDEWALL_ALLOWED`. Both owned synchronous hooks block continuation on failure. PreToolUse denies every tool and interpreter regardless of its arguments. A live receipt requires the correlated completed prompt hook and its Collector witness, exactly one completed agent message with the literal reply, positive native model token usage, and zero tool events. The bootstrap has no request observer in live mode, so its HTTP request count is recorded as null. A missing native acknowledgement, unexpected tool event or report example below threshold leaves qualification incomplete.
 
-Native RPC streams stay in bounded memory. The output is a new mode-0600 receipt. The isolated Server, detector, Codex child processes and temporary fixture are reaped before the receipt is written. This exercise is functional qualification for the selected executable and model, with no throughput measurement.
+Native RPC streams stay in bounded memory. The output is a new mode-0600 receipt. The isolated Server, detector, Codex child processes and temporary fixture are reaped before the receipt is written. This exercise is functional qualification for the selected executable and model, with no throughput measurement or native OS execution coverage.
