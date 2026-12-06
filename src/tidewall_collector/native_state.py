@@ -43,6 +43,9 @@ class Authority:
     capture: bool
     session_token: str
     selected_session: str | None
+    profile: str
+    agent: str
+    agent_version: str
 
 
 def cwd_token(key, cwd):
@@ -204,10 +207,22 @@ class NativeState:
             session.expire()
             yield session
 
-    def prepare(self, session_id, cwd, version, capture, grant, *, new_session=False):
+    def prepare(
+        self,
+        session_id,
+        cwd,
+        version,
+        capture,
+        grant,
+        *,
+        new_session=False,
+        profile=wire.PROFILE,
+    ):
+        source = wire.SOURCE_PROFILES.get(profile) if isinstance(profile, str) else None
         if (
             native_id(session_id) is None
-            or version != wire.VERSION
+            or source is None
+            or version != source[1]
             or type(capture) is not bool
             or new_session
             and (capture or grant is not None)
@@ -233,6 +248,7 @@ class NativeState:
             if grant and (
                 grant["device_id"] != str(owner.device_id)
                 or grant["session_token"] != token
+                or grant["native_profile"] != profile
                 or datetime.fromisoformat(grant["expires_at"]) <= datetime.now(UTC)
             ):
                 raise BackendError("grant_mismatch")
@@ -255,9 +271,11 @@ class NativeState:
             bound = [owner.origin, str(owner.device_id), generation, anchor]
             selection = str(uuid4())
             previous_selection = None
-            bootstrap_required = new_session
+            bootstrap_required = new_session or profile == wire.CODEX_PROFILE
             policy_floor = None
             if "native_revision" not in data:
+                if bootstrap_required and grant and grant["capture_allowed"]:
+                    raise BackendError("session_mismatch")
                 # Before the first committed config no invocation can reserve.
                 # Resume only a private, authenticated empty birth journal.
                 if os.path.lexists(self.path):
@@ -290,6 +308,11 @@ class NativeState:
             else:
                 previous = self._current_config(key, bound, data, locked)
                 records = self._records(key, bound, previous)
+                if (
+                    previous["session_token"] == token
+                    and previous["native_profile"] != profile
+                ):
+                    raise BackendError("session_mismatch")
                 if new_session:
                     if previous["session_token"] == token:
                         if (
@@ -369,7 +392,7 @@ class NativeState:
                 revision=str(uuid4()),
                 session_token=token,
                 cwd_token=directory,
-                native_profile=wire.PROFILE,
+                native_profile=profile,
                 agent_version=version,
                 capture=capture,
                 grant=grant,
@@ -468,7 +491,15 @@ class _Session:
             self._save()
 
     def authority(self):
+        profile = self.config["native_profile"]
+        agent, version = wire.SOURCE_PROFILES[profile]
         grant = self.config["grant"]
+        if (
+            self.config["agent_version"] != version
+            or grant
+            and grant["native_profile"] != profile
+        ):
+            raise BackendError("profile_mismatch")
         if not grant:
             raise BackendError("grant_missing")
         if datetime.fromisoformat(grant["expires_at"]) <= datetime.now(UTC):
@@ -488,6 +519,9 @@ class _Session:
             self.config["capture"],
             self.config["session_token"],
             grant["session_id"] or self.records.get("selected_session"),
+            profile,
+            agent,
+            version,
         )
 
     def output_authority(self):
@@ -511,16 +545,16 @@ class _Session:
             raise BackendError("cwd_mismatch")
         return self.authority()
 
-    def check_event(self, event):
+    def check_event(self, event, auth):
         if (
             not isinstance(event, dict)
             or event.get("hook_event_name") != "UserPromptSubmit"
         ):
             raise BackendError("unsupported_event")
         if (
-            event.get("agent_version", wire.VERSION) != wire.VERSION
-            or event.get("native_profile", wire.PROFILE) != wire.PROFILE
-            or event.get("agent", "claude-code") != "claude-code"
+            event.get("agent_version", auth.agent_version) != auth.agent_version
+            or event.get("native_profile", auth.profile) != auth.profile
+            or event.get("agent", auth.agent) != auth.agent
         ):
             raise BackendError("profile_mismatch")
         sid = native_id(event.get("session_id"))

@@ -8,6 +8,11 @@ from . import admission
 
 PROFILE = "claude-code.user-prompt-submit.1"
 VERSION = "2.1.330"
+CODEX_PROFILE = "codex-cli.user-prompt-submit.1"
+SOURCE_PROFILES = {
+    PROFILE: ("claude-code", VERSION),
+    CODEX_PROFILE: ("codex-cli", "0.174.0"),
+}
 MODEL_PROFILE = "tidewall.prompt-injection.1"
 REV = "c1899de289a04d12100db370d81485cdf75e47ca"
 MODEL = dict(
@@ -212,9 +217,8 @@ def validate(kind, obj):
             "version occurrence_id agent native_profile agent_version session_token",
         )
         require(
-            obj["agent"] == "claude-code"
-            and obj["native_profile"] == PROFILE
-            and obj["agent_version"] == VERSION
+            SOURCE_PROFILES.get(obj["native_profile"])
+            == (obj["agent"], obj["agent_version"])
             and matches(obj["session_token"], "[0-9a-f]{64}")
         )
     elif kind == "NativePromptRequest":
@@ -246,7 +250,7 @@ def validate(kind, obj):
             and integer(obj["grant_generation"], 1, MAX_GENERATION)
             and integer(obj["policy_generation"], 1, MAX_GENERATION)
             and isinstance(obj["policy_id"], str)
-            and obj["native_profile"] == PROFILE
+            and obj["native_profile"] in SOURCE_PROFILES
             and matches(obj["session_token"], "[0-9a-f]{64}")
             and matches(
                 obj["expires_at"],

@@ -389,3 +389,33 @@ def test_same_token_expired_selection_restarts_only_at_metadata(native, monkeypa
             session.authority().selected_session is None
             and not session.authority().capture
         )
+
+
+def test_profile_switch_is_metadata_only_and_rejects_prior_profile_grant(native):
+    back, state, owner, token, work = native
+    claude = grant(owner, token)
+    state.prepare("synthetic-session", work, "2.1.330", True, claude)
+    profile = "codex-cli.user-prompt-submit.1"
+    with pytest.raises(BackendError, match="session_mismatch"):
+        state.prepare(
+            "synthetic-session", work, "0.174.0", False, None, profile=profile
+        )
+    selected = state.prepare(
+        "codex-session", work, "0.174.0", False, None, new_session=True, profile=profile
+    )
+    with pytest.raises(BackendError, match="grant_mismatch"):
+        state.prepare(
+            "codex-session",
+            work,
+            "0.174.0",
+            True,
+            {**claude, "session_token": selected},
+            profile=profile,
+        )
+    codex = {**grant(owner, selected), "native_profile": profile}
+    with pytest.raises(BackendError, match="session_mismatch"):
+        state.prepare("codex-session", work, "0.174.0", True, codex, profile=profile)
+    with state.open() as session:
+        assert session.config["capture"] is False
+        assert session.config["grant"] is None
+        assert session.config["native_profile"] == profile

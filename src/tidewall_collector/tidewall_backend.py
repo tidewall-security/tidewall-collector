@@ -959,9 +959,16 @@ class TidewallBackend:
     def decide_native(self, auth, request, deadline):
         from . import native_contract as wire
 
-        if request["observation"]["session_token"] != auth.session_token or (
-            request["input_state"] != "capture_disabled"
-            and not (auth.capture and auth.grant["capture_allowed"])
+        observation = request["observation"]
+        if (
+            observation["session_token"] != auth.session_token
+            or observation["native_profile"] != auth.profile
+            or observation["agent"] != auth.agent
+            or observation["agent_version"] != auth.agent_version
+            or (
+                request["input_state"] != "capture_disabled"
+                and not (auth.capture and auth.grant["capture_allowed"])
+            )
         ):
             raise BackendError("stale_authority")
         reply = self._native_post(

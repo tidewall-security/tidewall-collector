@@ -24,11 +24,11 @@ def test_paired_contract_and_all_client_vectors():
     for name, expected in [
         (
             "native_prompt_v1.json",
-            "9c671d0c3d1ad1c470f465df288790b22ddb84753fe6ebc126756b99f86aad35",
+            "064e8ebb00c45b69c96284fbb7bc62f78096f98c2554a4da9cec897a6eed22eb",
         ),
         (
             "native_prompt_v1_vectors.json",
-            "668627721b6588152b01564f38e074c6565a6f4e6e8e7792324ac974bed4a8e5",
+            "b55f0eafefb9671d5e63cdaf1ae16980ac93aaf37a46d2bd44fd732758fcdd28",
         ),
     ]:
         assert hashlib.sha256((FILES / name).read_bytes()).hexdigest() == expected
@@ -790,3 +790,130 @@ def test_native_transport_deadline_stops_at_access_expiry(native, monkeypatch):
     limit = time.monotonic() + expires - time.time()
     back.observe_native(auth, observation, time.monotonic() + 20)
     assert len(seen) == 1 and abs(seen[0] - limit) < 0.01
+
+
+@pytest.mark.parametrize("mask", range(8))
+def test_client_native_profile_tuple_is_exact(mask):
+    claude = dict(
+        agent="claude-code",
+        native_profile="claude-code.user-prompt-submit.1",
+        agent_version="2.1.330",
+    )
+    codex = dict(
+        agent="codex-cli",
+        native_profile="codex-cli.user-prompt-submit.1",
+        agent_version="0.174.0",
+    )
+    metadata = dict(
+        version=1,
+        occurrence_id="12345678-abcd-4000-8000-000000000001",
+        session_token="a" * 64,
+    )
+    metadata.update(claude)
+    metadata.update(
+        {k: v for bit, (k, v) in enumerate(codex.items()) if mask & (1 << bit)}
+    )
+    if mask in (0, 7):
+        assert wire.parse("NativeMetadata", wire.encode(metadata)) == metadata
+    else:
+        with pytest.raises(ValueError):
+            wire.parse("NativeMetadata", wire.encode(metadata))
+
+
+def test_hook_commands_use_only_their_prepared_profile(installed, tmp_path, receiver):
+    from uuid import uuid4
+
+    from test_backend import Receiver, REG
+    from test_native_hook import payload, reply
+    from test_native_state import grant
+    from tidewall_collector.native_state import NativeState
+    from tidewall_collector.tidewall_backend import TidewallBackend
+
+    root = tmp_path / "A"
+    work = tmp_path / "controlled"
+    work.mkdir(mode=0o700)
+    back = TidewallBackend(root, fixture_loopback=True)
+    back._post = Receiver()
+    owner = back.enrol(f"http://127.0.0.1:{receiver.server_port}", REG, root)
+    back.refresh(owner)
+    state = NativeState(back, root / "native-session.json")
+    token = state.prepare("synthetic-session", work, "2.1.330", False, None)
+    claude = grant(owner, token, capture=False)
+    state.prepare("synthetic-session", work, "2.1.330", False, claude)
+
+    def call(command, *args, **kwargs):
+        return _installed_call(installed, root, work, command, *args, **kwargs)
+
+    raw = payload(work, "synthetic")
+    rejected = call("codex-hook", data=raw)
+    assert (rejected.returncode, rejected.stdout, rejected.stderr) == (
+        0,
+        b"",
+        b"profile_mismatch\n",
+    )
+    profile = "codex-cli.user-prompt-submit.1"
+    args = (
+        "--cwd",
+        str(work),
+        "--agent-version",
+        "0.174.0",
+        "--native-profile",
+        profile,
+    )
+    sid = ("--session-id-fd", b"codex-session")
+
+    def prepare(g=None, *options):
+        streams = [sid]
+        if g is not None:
+            streams.append(("--grant-fd", wire.encode(g)))
+        return call("prepare-native-session", *args, *options, streams=streams)
+
+    chosen = prepare(None, "--new-session")
+    selected = json.loads(chosen.stdout)["session_token"]
+    codex = {**grant(owner, selected, capture=False), "native_profile": profile}
+    prepared = prepare(codex)
+    assert prepared.returncode == 0, prepared.stderr
+    raw = raw.replace(b"synthetic-session", b"codex-session")
+    rejected = call("claude-hook", data=raw)
+    assert (rejected.returncode, rejected.stdout, rejected.stderr) == (
+        0,
+        b"",
+        b"profile_mismatch\n",
+    )
+    spoofed = call(
+        "codex-hook", data=wire.encode({**json.loads(raw), "agent": "claude-code"})
+    )
+    assert (spoofed.stdout, spoofed.stderr) == (b"", b"profile_mismatch\n")
+    assert receiver.seen == []
+
+    observed_session = str(uuid4())
+
+    def decide(data):
+        request = json.loads(data)
+        return wire.encode({**reply(request, codex), "session_id": observed_session})
+
+    receiver.reply = decide
+    directive = b'{"decision":"block","reason":"Blocked by Tidewall policy"}\n'
+    handled = call("codex-hook", data=raw)
+    assert (handled.returncode, handled.stdout, handled.stderr) == (0, directive, b"")
+    metadata = json.loads(receiver.seen[-1][2])
+    assert metadata["input_state"] == "capture_disabled"
+    assert "prompt" not in metadata
+    assert {
+        k: metadata["observation"][k]
+        for k in ("agent", "agent_version", "native_profile")
+    } == dict(
+        agent="codex-cli",
+        agent_version="0.174.0",
+        native_profile=profile,
+    )
+    codex = {
+        **grant(owner, selected),
+        "native_profile": profile,
+        "session_id": observed_session,
+        "grant_generation": codex["grant_generation"] + 1,
+    }
+    assert prepare(codex, "--capture").returncode == 0
+    handled = call("codex-hook", data=raw)
+    assert (handled.returncode, handled.stdout, handled.stderr) == (0, directive, b"")
+    assert json.loads(receiver.seen[-1][2])["prompt"] == "synthetic"

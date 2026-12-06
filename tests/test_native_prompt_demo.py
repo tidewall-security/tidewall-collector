@@ -631,9 +631,11 @@ def test_review_relocated_actual_launcher_rejected_before_server(tmp_path, insta
     # while pip's launcher keeps the old absolute shebang.
     dest = tmp_path / "relocated"
     shutil.copytree(installed.parents[1], dest, symlinks=True)
-    wheel = next(installed.parents[2].glob("*.whl"))
-    with pytest.raises(demo.QualificationError, match="launcher"):
-        demo.collector_provenance(dest / "bin/tidewall-collector", wheel)
+    assert demo.collector_entry(installed)
+    with pytest.raises(
+        demo.QualificationError, match="collector_launcher_binding_mismatch"
+    ):
+        demo.collector_entry(dest / "bin/tidewall-collector")
 
 
 @pytest.mark.parametrize("paired", ["denied"], indirect=True)
