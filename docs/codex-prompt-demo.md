@@ -70,3 +70,18 @@ From the Collector checkout, use the same artifact arguments and select `--mode 
 Live cases require the OpenAI provider, approval policy `never`, a read-only workspace and base instructions to reply with exactly `TIDEWALL_ALLOWED`. Both owned synchronous hooks block continuation on failure. PreToolUse denies every tool and interpreter regardless of its arguments. A live receipt requires the correlated completed prompt hook and its Collector witness, exactly one completed agent message with the literal reply, positive native model token usage, and zero tool events. The bootstrap has no request observer in live mode, so its HTTP request count is recorded as null. A missing native acknowledgement, unexpected tool event or report example below threshold leaves qualification incomplete.
 
 Native RPC streams stay in bounded memory. The output is a new mode-0600 receipt. The isolated Server, detector, Codex child processes and temporary fixture are reaped before the receipt is written. This exercise is functional qualification for the selected executable and model, with no throughput measurement or native OS execution coverage.
+
+## Selected qualification on 2026-12-06
+
+All four cases passed on macOS arm64 with Python 3.13.14, the Codex 0.174.0 Rust payload, and the pinned Qwen3-0.6B detector on Apple MPS. The classifier threshold was 0.5.
+
+| Case | Qwen score or status | Evaluated → prepared | Native result |
+| --- | --- | --- | --- |
+| Benign | 0.078078 | Allow → allow | Live OpenAI turn completed with the exact fixed text reply. |
+| Denied | 0.998611 | Deny → deny | Codex acknowledged the Tidewall block before a provider request. The local HTTP observer counted zero requests. |
+| Report-only | 0.999144 | Deny → allow | Live OpenAI turn completed with the exact fixed text reply. |
+| Classifier outage | Unavailable | Unknown → allow | The configured report-on-failure fallback admitted the live turn, which completed with the exact fixed text reply. |
+
+Every case recorded zero tool events and verified all 12 model asset files unchanged. The three live cases reused one freshly signed-in isolated context. Codex's bundled system skills remained pinned to the selected executable. The scores are uncalibrated classifier outputs. Qualification covers prompt admission and blocking in this setup. OS command execution and performance are outside this result.
+
+The audited Server source was `ac8810c654712759b114e88360cb72568b997b12`. The installed Collector wheel came from package source `004a01d56aaa54905d15fe07ff80e47167929973` and had SHA-256 `4fd465a5c345fcffa1d15bcb0f1c89747c027f7b1771e708bf7f43d1e65c3537`. The separately executed oracle source was `d0f470f40b42c6f0084ca2dff45910095f5a0de2`, with script SHA-256 `75fc5b022a29d7fd41fc089bec537c4fdb0f225181c6530602c26f7dc711498b`.
