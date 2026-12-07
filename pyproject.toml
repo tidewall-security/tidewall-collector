@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tidewall-collector"
 dynamic = ["version"]
-description = "Private Tidewall Claude fixture metadata collector"
+description = "Tidewall metadata collector for selected agent fixtures and native Codex prompts"
 readme = "README.md"
 requires-python = ">=3.13"
 license = "Apache-2.0"

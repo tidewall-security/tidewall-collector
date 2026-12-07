@@ -2,6 +2,10 @@
 
 The Codex oracle runs the installed Codex CLI 0.174.0 against a private Tidewall Server database, a wheel-installed Collector and the public Qwen detector on Apple MPS. Every case creates a new policy, device, ephemeral Codex thread and private working directory. The receipt records source and binary provenance, decisions and observed effects. It omits prompts, credentials and session identifiers.
 
+For a fresh public setup with the metadata-only preview wheel, see the
+[Codex quickstart](codex-quickstart.md). The steps and results below replay
+the original qualification with its historical wheel.
+
 ## Build and select the artifacts
 
 Use CPython 3.13.14, pip 26.1.2, setuptools 84.2.1, wheel 0.48.0 and packaging 26.3 in the existing rehearsal build environment. From this checkout, set `BUILD_PY` to its absolute Python path and build the reviewed Collector source into a short physical install path. The runtime has no pip and no other installed distribution.

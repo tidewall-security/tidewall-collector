@@ -25,8 +25,16 @@ invalid, empty or contains skips, failures or errors. Test totals can grow
 without editing the workflow. The job logs the Server revisions, build tool
 versions and SHA256 of the wheel built by each installed-test fixture. An
 intentional change to the wheel requires requalifying its digest in
-`workflows/ci.yml`. The qualified wheel SHA-256 is
-`4fd465a5c345fcffa1d15bcb0f1c89747c027f7b1771e708bf7f43d1e65c3537`.
+`workflows/ci.yml`. The public-preview candidate wheel SHA-256 is
+`4606d26b1570c8f51cf9c60e2f2c9f2b8f7e6201ff33fdb8fb69be5b6f8ee1f9`.
+It is built from metadata source `d4fae09e09a30c9e1a6cd42a84a583c646ea363c`
+with byte-identical installed Python modules and entry point from the runtime
+source `004a01d56aaa54905d15fe07ff80e47167929973`. Only wheel `METADATA` and
+`RECORD` differ from the historical wheel. The installed candidate passed
+the account-free native Codex local denial case on macOS arm64 with zero
+provider requests and tool events. See the
+[Codex quickstart](../docs/codex-quickstart.md) and the separate
+[historical qualification](../docs/codex-prompt-demo.md).
 CI retains the JUnit XML reports for seven days.
 
 To replay the suites from the Collector repository, use a test environment with
