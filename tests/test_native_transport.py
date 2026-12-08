@@ -387,6 +387,7 @@ def test_wheel_native_import_closure(installed, tmp_path):
             "openaidr/core/files.py",
             "openaidr/core/hook_protocol.py",
             "openaidr/core/toolmap.py",
+            "openaidr/sensor/codex.py",
             "openaidr/sensor/collectors.py",
             "openaidr/sensor/spool.py",
             "openaidr_common/event.py",
@@ -429,6 +430,14 @@ sys.addaudithook(audit)
 from tidewall_collector import native_hook,cli
 from openaidr.guardrail.hooks import native_response
 assert native_response("claude-code","UserPromptSubmit","deny","Blocked by Tidewall policy",{})[1]["decision"]=="block"
+from uuid import UUID
+from tidewall_collector.codex_transcript import parse_snapshot
+rows = parse_snapshot(
+    b'{"type":"session_meta","payload":{"id":"private-canary","cli_version":"0.174.0"}}' + bytes([10]),
+    key=bytes(32), source_id=UUID("12345678-abcd-4000-8000-000000000004"), adapter_version="1.0.0",
+).observations
+assert [row["kind"] for row in rows] == ["session.start"]
+assert "private-canary" not in repr(rows)
 for name,module in sys.modules.copy().items():
     if name.split(".")[0] not in sys.stdlib_module_names:
         assert name.split(".")[0] in {"openaidr","openaidr_common","tidewall_collector","__main__"},name
