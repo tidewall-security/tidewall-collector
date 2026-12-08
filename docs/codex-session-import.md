@@ -62,8 +62,9 @@ collected metadata. The operator remains responsible for the original file.
   tailing, replacement or cross-source deduplication.
 - A v2 batch requires the v2 receiver. An outage or refusal retains the
   original metadata under the existing seven-day queue expiry and capacity
-  rules. Fix compatibility before using `ship --resume-contract` to release
-  a contract hold. Existing v1 rows ship to v1 in enrollment order. After a
+  rules. If the released v1 receiver refuses the v2 endpoint, the queue
+  enters a contract hold. Upgrade the receiver, then run
+  `ship --resume-contract` on the same enrollment to retry the original rows. Existing v1 rows ship to v1 in enrollment order. After a
   selected import, older Collector versions hold the unsupported queue.
 - Revoke device authorization to stop new writes. Local offboarding erases
   credentials, the enrollment pseudonym key, queue and source checkpoints.
@@ -83,10 +84,10 @@ so pip emits the qualified console-script launcher.
 
 | Input | Qualified identity |
 | --- | --- |
-| Collector wheel source | `347542c3be372e9b82928e68ead59ca4d2a4eb04` |
-| Demo script revision | `648a33bad87573f4530169adf3d56b5d04bd640e` |
+| Collector wheel source | `7ee3ed0debfb04b2c3cbc51b98cc5e4f71db9114` |
+| Demo script revision | `cb055d547b00515f90333524e146ddfa148bc5dc` |
 | Wheel | `tidewall_collector-1.1.0-py3-none-any.whl` |
-| Wheel SHA-256 | `9d91d1b0c5331a95d2b034040b2a259925f58d2d06ee8909c69a3415b1e1b277` |
+| Wheel SHA-256 | `57a49fb264956875217a52188b8cb480ed3438d477533483d186ce4beee7004e` |
 | Server runtime source | `37ab0807b5c9de7d79564c156a27833177e0915f` |
 | OpenAIDR parser ancestry | `7ec2891b0904dad621bb13f24312121d05d4ca03` |
 
@@ -99,16 +100,16 @@ set -eu
 umask 077
 Q="$(mktemp -d /private/tmp/twcs.XXXXXX)"
 mkdir "$Q/source" "$Q/dist"
-(umask 022; git -C "$COLLECTOR_REPO" archive 347542c3be372e9b82928e68ead59ca4d2a4eb04 | tar -x -C "$Q/source")
+(umask 022; git -C "$COLLECTOR_REPO" archive 7ee3ed0debfb04b2c3cbc51b98cc5e4f71db9114 | tar -x -C "$Q/source")
 git clone --quiet --no-hardlinks "$COLLECTOR_REPO" "$Q/harness"
-git -C "$Q/harness" checkout --quiet --detach 648a33bad87573f4530169adf3d56b5d04bd640e
+git -C "$Q/harness" checkout --quiet --detach cb055d547b00515f90333524e146ddfa148bc5dc
 (
   umask 022
   SOURCE_DATE_EPOCH=315532800 "$BUILD_PY" -m pip wheel --no-index --no-deps \
     --no-build-isolation --wheel-dir "$Q/dist" "$Q/source"
 )
 WHEEL="$Q/dist/tidewall_collector-1.1.0-py3-none-any.whl"
-printf '%s  %s\n' 9d91d1b0c5331a95d2b034040b2a259925f58d2d06ee8909c69a3415b1e1b277 "$WHEEL" | shasum -a 256 -c -
+printf '%s  %s\n' 57a49fb264956875217a52188b8cb480ed3438d477533483d186ce4beee7004e "$WHEEL" | shasum -a 256 -c -
 "$BUILD_PY" -m venv --without-pip "$Q/rt"
 "$BUILD_PY" -m pip --python "$Q/rt/bin/python" install --no-index --no-deps "$WHEEL"
 "$BUILD_PY" "$Q/harness/scripts/codex_collection_demo.py" \
