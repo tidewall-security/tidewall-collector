@@ -46,7 +46,7 @@ BINARY = Path(
 BINARY_SHA = "5a636cfee64f3f39399a37ba9808fdeb737c6d90c5534dfa90deab7b8b9126c7"
 # Captured from the pinned binary in an empty local-provider context, before any turn.
 BUNDLED_SKILLS_SHA = "b5f8c954f620d1f01ddc24638c9fe22afff5558bc4d6dffdc2da4d8232c0b5f0"
-COLLECTOR_SOURCE = "347542c3be372e9b82928e68ead59ca4d2a4eb04"
+COLLECTOR_SOURCE = "7ee3ed0debfb04b2c3cbc51b98cc5e4f71db9114"
 SERVER_SOURCE = "37ab0807b5c9de7d79564c156a27833177e0915f"
 DETECTOR_SHA = "d47671f52ad2d5e689aa6b1fade8a35ab4e19bacc620be3e94d6a78bc74db077"
 BLOCK_REASON = "Blocked by Tidewall policy"
