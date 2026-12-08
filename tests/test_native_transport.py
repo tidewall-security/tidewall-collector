@@ -54,7 +54,7 @@ def receiver():
             data = self.rfile.read(int(self.headers["Content-Length"]))
             self.server.seen.append((self.path, dict(self.headers), data))
             body = self.server.reply(data)
-            self.send_response(200)
+            self.send_response(getattr(self.server, "reply_status", 200))
             self.send_header("Content-Type", "application/json")
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
@@ -123,6 +123,31 @@ def test_native_transport_original_deadline_and_identity_body(receiver, monkeypa
         post(b"{}", 0.22)
     assert time.monotonic() - started < 0.6
     assert len(receiver.seen) == len(workers) == 3
+
+
+def test_released_403_detail_body_is_scoped_to_v2_write_handling(receiver):
+    origin = f"http://127.0.0.1:{receiver.server_port}"
+    detail = b'{"detail":"Collector write endpoint required"}'
+    receiver.reply_status = 403
+    receiver.reply = lambda request: detail
+    for path in ("/v1/collector/observations", "/v1/collector/heartbeat"):
+        assert _post(origin, path, "at_fixture", b"{}", 1024) == (403, b"")
+    assert _post(origin, "/v2/collector/observations", "at_fixture", b"{}", 1024) == (
+        403,
+        detail,
+    )
+    # The native transport preserves its own refusal body and validator.
+    status, body = _post(
+        origin,
+        "/v1/native-prompt/decisions",
+        "at_fixture",
+        b"{}",
+        1024,
+        capability="a" * 43,
+    )
+    assert status == 403 and body == detail
+    with pytest.raises(ValueError):
+        wire.parse("NativeRefusal", body)
 
 
 def _installed_call(cli, state, work, command, *args, streams=(), data=b""):

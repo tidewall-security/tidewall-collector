@@ -156,7 +156,11 @@ def serve_fixture():
                 await send(
                     {
                         "type": "http.response.body",
-                        "body": b'{"code":"unsupported_version"}',
+                        "body": (
+                            (work / "403-body").read_bytes()
+                            if status == 403
+                            else b'{"code":"unsupported_version"}'
+                        ),
                     }
                 )
                 return
@@ -243,7 +247,20 @@ def serve_fixture():
                     )
             await send(message)
 
-        await app(scope, receive, observe)
+        if audited and (work / "pre-v2-collector-routes").exists():
+            # The released receiver used these two exact routes. Run the real
+            # auth middleware so it generates the refusal for the approved token.
+            from app.auth import middleware
+            from unittest.mock import patch
+
+            with patch.object(
+                middleware,
+                "_COLLECTOR_WRITES",
+                {"/v1/collector/observations", "/v1/collector/heartbeat"},
+            ):
+                await app(scope, receive, observe)
+        else:
+            await app(scope, receive, observe)
 
     listener = socket.socket(fileno=int(sys.argv[2]))
     (work / "ready").touch()

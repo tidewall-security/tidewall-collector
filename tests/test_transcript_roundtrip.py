@@ -275,6 +275,63 @@ def test_installed_receiver_refusal_holds_v2_rows_without_fallback(
     assert heartbeat[:3] == [HEARTBEAT, 1, []]
 
 
+def test_released_receiver_scope_hold_resumes_same_enrollment_and_v1_suffix(fleet):
+    f = fleet
+    device = f.enrol()
+    f.approve(device)
+    path = f.root / "selected.jsonl"
+    path.write_bytes(ROLLOUT)
+    select(f, path)
+    fixture(f)
+    old_routes = f.root / "pre-v2-collector-routes"
+    old_routes.touch()
+    assert_refused(f.call("ship", "A", success=False), "contract_mismatch")
+    before = local_status(f)
+    assert before["status"] == "active" and before["heartbeat"]["pending"] == 17
+    assert f.sql("select count(*) from agent_observations") == [(0,)]
+    assert f.routes()[-1][2:4] == [V2, 403]
+    old_routes.unlink()
+    # Each CLI call opens a fresh process and the original on-disk queue.
+    assert_refused(f.call("ship", "A", success=False), "contract_mismatch")
+    f.call("refresh", "A")
+    ship(f, 6, "--resume-contract")
+    ship(f, 11)
+    rejected, accepted, first_health, suffix, last_health = wire_audit(f)
+    assert rejected == accepted and accepted[:3] == [V2, 2, list(range(1, 7))]
+    assert suffix[:3] == [V1, 1, list(range(7, 18))]
+    assert first_health[0] == last_health[0] == HEARTBEAT
+    assert local_status(f)["heartbeat"]["pending"] == 0
+    assert f.sql("select device_id, high_water from collector_progress") == [
+        (device["device_id"], 17)
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"detail":"Collector write endpoint required"',  # truncated
+        b'{"detail":"Collector write endpoint required","extra":true}',  # oversized
+        b'{"detail":"Collector write permission denied"}',
+    ],
+)
+def test_other_v2_forbidden_replies_suspend_even_after_contract_resume(fleet, body):
+    f = fleet
+    f.approve(f.enrol())
+    path = f.root / "selected.jsonl"
+    path.write_bytes(ROLLOUT)
+    select(f, path)
+    (f.root / "403-body").write_bytes(body)
+    (f.root / "wire-refusal").write_text("403")
+    assert_refused(f.call("ship", "A", success=False), "scope_denied")
+    assert local_status(f)["status"] == "scope_denied"
+    before = (f.root / "arrivals.jsonl").read_bytes()
+    assert_refused(
+        f.call("ship", "A", "--resume-contract", success=False), "scope_denied"
+    )
+    assert (f.root / "arrivals.jsonl").read_bytes() == before
+    assert local_status(f)["heartbeat"]["pending"] == 6
+
+
 def test_installed_mismatched_receipt_version_does_not_ack_committed_rows(fleet):
     f = fleet
     f.approve(f.enrol())
