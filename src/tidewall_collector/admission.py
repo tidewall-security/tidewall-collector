@@ -291,3 +291,29 @@ def receipt(
                 else "retired_ordinal"
             )
     return outcomes
+
+
+# Both pinned schemas and the FIFO dispatch semantics identify a mixed journal.
+COMBINED_CONTRACT = (
+    CONTRACT + "+534f2a2d50168c954944f882f86d14cd906d28cc4f5ee63229103a6b4d481432"
+    "/semantics-2"
+)
+
+
+def known_contract(contract: str) -> bool:
+    return contract in (CONTRACT, COMBINED_CONTRACT)
+
+
+def row_version(observation: dict, contract: str) -> int:
+    if (
+        contract == COMBINED_CONTRACT
+        and isinstance(observation, dict)
+        and "source_profile" in observation
+    ):
+        from . import transcript_contract
+
+        transcript_contract.validate_observation(observation)
+        return transcript_contract.VERSION
+    require(known_contract(contract))
+    validate_observation(observation)
+    return 1
