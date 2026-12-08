@@ -34,7 +34,7 @@ from codex_prompt_demo import (
 from native_prompt_demo import QualificationError, command, compact, get, owned, require
 from native_prompt_receiver import receiver
 
-WHEEL_SHA = "4e33b9eb5a0cfb5d6e2b404ec5603d9f18baaa400d03ff42af09279051b37859"
+WHEEL_SHA = "9d91d1b0c5331a95d2b034040b2a259925f58d2d06ee8909c69a3415b1e1b277"
 PROFILE = "codex-cli.transcript.1"
 TOOL = "tidewall_read_fixture"
 CALL = "call_tidewall_qualification_fixture"
