@@ -1,4 +1,4 @@
-# Run the Codex prompt preview
+# Run the version 1.0.0 Codex prompt preview
 
 Run a selected synthetic prompt through the native Codex CLI 0.174.0 hook on
 macOS arm64 with CPython 3.13.14 and the standalone Qwen detector on Apple MPS.
