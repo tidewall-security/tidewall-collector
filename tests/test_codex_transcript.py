@@ -222,6 +222,26 @@ def test_unknown_well_framed_shapes_count_and_emit_a_bounded_gap(parser):
     assert b"canary" not in canonical(rows)
 
 
+@pytest.mark.parametrize("container", ["top", "response_item", "event_msg"])
+def test_long_unknown_discriminator_keeps_valid_prefix_and_projects_gap(
+    parser, container
+):
+    kind = "unqualified-discriminator-canary-" * 40
+    if container == "top":
+        unknown = {"type": kind, "payload": {}}
+    else:
+        unknown = {"type": container, "payload": {"type": kind}}
+    parsed = parse(parser, snapshot(META, unknown))
+    assert [row["kind"] for row in parsed.observations] == ["session.start", "sensor"]
+    assert parsed.observations[1]["gaps"] == ["unsupported_content"]
+    assert (parsed.record_count, parsed.noop_count, parsed.unsupported_count) == (
+        2,
+        0,
+        1,
+    )
+    assert b"canary" not in canonical(parsed.observations)
+
+
 def test_duplicate_id_invalidates_earlier_link_and_orphans_never_claim_a_link(parser):
     parsed = parse(
         parser,

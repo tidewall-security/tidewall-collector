@@ -21,7 +21,7 @@ from .admission import (
 )
 
 # SHA256 of contracts/codex_transcript_v2.json.
-CONTRACT = "76a5bb654c0b6e4dbe14d618db662831160bf4ccc38f168aae2ebe5141e16ab4"
+CONTRACT = "534f2a2d50168c954944f882f86d14cd906d28cc4f5ee63229103a6b4d481432"
 VERSION = 2
 PROFILE = "codex-cli.transcript.1"
 AGENT = "codex-cli"
@@ -85,7 +85,8 @@ def _validate_tool_linkage(observation: dict, gaps: set[str]) -> None:
         require(link_gaps in ({"missing_native_tool_call_id"}, {"duplicate_tool_call"}))
     else:
         require(
-            link_gaps
+            not has_name
+            and link_gaps
             in (
                 {"missing_tool_call"},
                 {"missing_native_tool_call_id", "missing_tool_call"},

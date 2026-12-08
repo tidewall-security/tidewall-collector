@@ -62,7 +62,8 @@ class CodexRecord:
 
 
 def _label(value: object) -> str:
-    if isinstance(value, str) and 1 <= len(value) <= 256:
+    # The frame bounds discriminator size. Unknown labels never enter a record.
+    if isinstance(value, str) and value:
         return value
     raise InvalidRecord()
 
