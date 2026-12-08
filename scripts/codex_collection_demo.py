@@ -1,13 +1,14 @@
 """Qualify one completed native Codex rollout against the installed Collector and Server."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
 import pwd
+import re
 import secrets
 import sqlite3
 import stat
@@ -27,7 +28,7 @@ from codex_prompt_demo import (
     VERSION,
     isolated_env,
     loopback_observer,
-    verify_binary,
+    sha,
     verify_collector,
     verify_source,
 )
@@ -306,22 +307,66 @@ else:
     return policy
 
 
+@contextmanager
 def selected_rollout(codex_home, supplied):
-    files = list((codex_home / "sessions").glob("*/*/*/rollout-*.jsonl"))
+    # Validate only the RPC spelling before opening anything. Every component
+    # below the fixture root is then accessed relative to an owned directory FD.
+    prefix = str(codex_home) + "/"
     require(
-        len(files) == 1
-        and supplied
-        and files[0] == Path(supplied) == files[0].resolve(),
+        isinstance(supplied, str)
+        and len(supplied) <= 1024
+        and supplied.startswith(prefix),
         "isolated_rollout_mismatch",
     )
-    info = files[0].lstat()
+    relative = supplied[len(prefix) :]
     require(
-        stat.S_ISREG(info.st_mode)
-        and info.st_uid == os.getuid()
-        and info.st_nlink == 1,
-        "invalid_rollout",
+        re.fullmatch(
+            r"sessions/[0-9]{4}/[0-9]{2}/[0-9]{2}/rollout-[a-zA-Z0-9-]{1,128}\.jsonl",
+            relative,
+        ),
+        "isolated_rollout_mismatch",
     )
-    return files[0]
+    *dirs, filename = relative.split("/")
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
+    with ExitStack() as stack:
+        parent = os.open(codex_home.parent, flags)
+        stack.callback(os.close, parent)
+        require(os.fstat(parent).st_uid == os.getuid(), "invalid_rollout_directory")
+        for name in (codex_home.name, *dirs):
+            parent = os.open(name, flags, dir_fd=parent)
+            stack.callback(os.close, parent)
+            require(os.fstat(parent).st_uid == os.getuid(), "invalid_rollout_directory")
+        fd = os.open(
+            filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent
+        )
+        file = stack.enter_context(os.fdopen(fd, "rb"))
+        info = os.fstat(fd)
+        require(
+            stat.S_ISREG(info.st_mode)
+            and info.st_uid == os.getuid()
+            and info.st_nlink == 1,
+            "invalid_rollout",
+        )
+        yield file
+
+
+def guarded_binary(binary, policy, work, env):
+    require(
+        binary == binary.resolve()
+        and stat.S_ISREG(binary.lstat().st_mode)
+        and sha(binary) == BINARY_SHA,
+        "codex_binary_digest_mismatch",
+    )
+    argv = [SANDBOX, "-p", policy, binary]
+    version = subprocess.run(
+        [*argv, "--version"], env=env, cwd=work, capture_output=True, timeout=10
+    )
+    require(
+        version.returncode == 0
+        and version.stdout.strip() == f"codex-cli {VERSION}".encode(),
+        "codex_binary_version_mismatch",
+    )
+    return argv
 
 
 def native_session(root, binary, canary):
@@ -329,7 +374,6 @@ def native_session(root, binary, canary):
     for directory in (home, codex_home, work):
         directory.mkdir(mode=0o700)
     (work / FILE).write_text(canary)
-    verify_binary(binary, work)
     with provider(canary) as service:
         port = service.server_port
         env = {
@@ -343,9 +387,8 @@ def native_session(root, binary, canary):
         }
         (codex_home / "config.toml").write_text(config(port))
         policy = network_policy(port, work, env)
-        with FixtureClient(
-            [SANDBOX, "-p", policy, binary, "app-server", "--stdio"], work, env, canary
-        ) as rpc:
+        argv = guarded_binary(binary, policy, work, env)
+        with FixtureClient([*argv, "app-server", "--stdio"], work, env, canary) as rpc:
             started = rpc.call(
                 "thread/start",
                 {
@@ -412,7 +455,7 @@ def native_session(root, binary, canary):
         require(
             service.requests == service.responses == 2, "unexpected_provider_requests"
         )
-    return selected_rollout(codex_home, supplied), rpc.thread
+    return supplied, rpc.thread
 
 
 def inspect_rollout(source, thread, canary):
@@ -488,7 +531,7 @@ def verify_view(rows):
     )
 
 
-def roundtrip(cli, server, root, rollout, thread, canary):
+def roundtrip(cli, server, root, supplied, source, thread, canary):
     state = root / "enrollment"
     work = root / "work"
     classifier_key = root / "classifier-fixture-key"
@@ -539,56 +582,55 @@ def roundtrip(cli, server, root, rollout, thread, canary):
             f"/v1/devices/{device['device_id']}/approve",
             {"confirmation_code": device["confirmation_code"]},
         )
-        fd = os.open(rollout, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd, "rb") as source:
-            records, ids = inspect_rollout(source, thread, canary)
-            markers = [
-                canary,
-                PROMPT,
-                FINAL,
-                TOOL,
-                CALL,
-                thread,
-                str(work),
-                str(rollout),
-                *ids,
-            ]
-            summary = None
-            for replay in (False, True):
-                result = subprocess.run(
-                    args(
-                        "import-session",
-                        "--source-profile",
-                        PROFILE,
-                        "--transcript-fd",
-                        str(fd),
-                    ),
-                    pass_fds=(fd,),
-                    env=isolated_env(root, root),
-                    cwd=work,
-                    capture_output=True,
-                    timeout=12,
-                )
+        fd = source.fileno()
+        records, ids = inspect_rollout(source, thread, canary)
+        markers = [
+            canary,
+            PROMPT,
+            FINAL,
+            TOOL,
+            CALL,
+            thread,
+            str(work),
+            supplied,
+            *ids,
+        ]
+        summary = None
+        for replay in (False, True):
+            result = subprocess.run(
+                args(
+                    "import-session",
+                    "--source-profile",
+                    PROFILE,
+                    "--transcript-fd",
+                    str(fd),
+                ),
+                pass_fds=(fd,),
+                env=isolated_env(root, root),
+                cwd=work,
+                capture_output=True,
+                timeout=12,
+            )
+            require(
+                result.returncode == 0 and not result.stderr,
+                "installed_import_failed",
+            )
+            protected(result.stdout, markers)
+            response = json.loads(result.stdout)
+            require(
+                response["replayed"] is replay
+                and response["observations"] == 4
+                and response["gaps"] == 2
+                and response["noops"] + 4 == records,
+                "unexpected_import_counts",
+            )
+            if summary is None:
+                summary = response
+            else:
                 require(
-                    result.returncode == 0 and not result.stderr,
-                    "installed_import_failed",
+                    summary["source_id"] == response["source_id"],
+                    "source_replay_mismatch",
                 )
-                protected(result.stdout, markers)
-                response = json.loads(result.stdout)
-                require(
-                    response["replayed"] is replay
-                    and response["observations"] == 4
-                    and response["gaps"] == 2
-                    and response["noops"] + 4 == records,
-                    "unexpected_import_counts",
-                )
-                if summary is None:
-                    summary = response
-                else:
-                    require(
-                        summary["source_id"] == response["source_id"],
-                        "source_replay_mismatch",
-                    )
         for file in state.rglob("*"):
             if file.is_file():
                 protected(file.read_bytes(), markers)
@@ -608,7 +650,9 @@ def roundtrip(cli, server, root, rollout, thread, canary):
         protected(compact([sessions, page]), markers)
         require(page["next_cursor"] is None, "unexpected_observation_page")
         verify_view(page["items"])
-        with sqlite3.connect(f"file:{root}/fixture.db?mode=ro", uri=True) as db:
+        with closing(
+            sqlite3.connect(f"file:{root}/fixture.db?mode=ro", uri=True)
+        ) as db:
             for table in (
                 "interactions",
                 "interaction_contents",
@@ -659,6 +703,17 @@ def main():
     options = parser.parse_args()
     os.umask(0o077)
     require(not os.path.lexists(options.receipt), "receipt_already_exists")
+    repo = Path(__file__).resolve().parents[1]
+    helpers = [
+        "scripts/" + name
+        for name in (
+            "codex_collection_demo.py",
+            "codex_prompt_demo.py",
+            "native_prompt_demo.py",
+            "native_prompt_receiver.py",
+        )
+    ]
+    harness_source = verify_source(repo, "HEAD", helpers)
     with tempfile.TemporaryDirectory(prefix="twcs-", dir="/private/tmp") as tmp:
         root = Path(tmp)
         owned(root)
@@ -670,10 +725,18 @@ def main():
             server, SERVER_SOURCE, ["app", "contracts", "alembic", "alembic.ini"]
         )
         canary = "fixture-output-" + secrets.token_hex(20)
-        rollout, thread = native_session(root, options.codex_binary, canary)
-        result = roundtrip(options.collector, server, root, rollout, thread, canary)
+        supplied, thread = native_session(root, options.codex_binary, canary)
+        with selected_rollout(root / "codex", supplied) as source:
+            result = roundtrip(
+                options.collector, server, root, supplied, source, thread, canary
+            )
+    require(
+        verify_source(repo, harness_source, helpers) == harness_source,
+        "harness_changed_during_run",
+    )
     require(not root.exists(), "fixture_cleanup_failed")
     result.update(
+        harness_source=harness_source,
         collector=artifact,
         server_source=head,
         server_runtime_source=SERVER_SOURCE,
