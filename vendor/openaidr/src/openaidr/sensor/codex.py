@@ -37,6 +37,8 @@ _EVENT_MIRRORS = frozenset(
         "turn_complete",
         "turn_aborted",
         "token_count",
+        "item_completed",
+        "thread_settings_applied",
         "exec_command_begin",
         "exec_command_output_delta",
         "exec_command_end",
@@ -107,7 +109,7 @@ class CodexParser:
             if session_id != self.session_id:
                 raise InvalidRecord()
             return None
-        if typ == "turn_context":
+        if typ in ("turn_context", "token_usage_record", "world_state"):
             return None
         if typ == "event_msg":
             if _label(p.get("type")) in _EVENT_MIRRORS:

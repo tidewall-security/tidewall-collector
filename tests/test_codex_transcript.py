@@ -394,3 +394,30 @@ def test_unqualified_long_tool_name_collapses_to_unknown(parser):
 def test_transcript_error_refuses_arbitrary_diagnostic_text(parser):
     with pytest.raises(ValueError, match="^unknown transcript refusal code$"):
         parser.TranscriptError("private-diagnostic-canary")
+
+
+def test_native_context_and_completion_mirrors_leave_unknown_records_visible(parser):
+    context = [
+        {"type": kind, "payload": {"context": "private-native-canary"}}
+        for kind in ("world_state", "token_usage_record")
+    ]
+    mirrors = [
+        {"type": "event_msg", "payload": {"type": name, "body": "private-canary"}}
+        for name in ("thread_settings_applied", "item_completed")
+    ]
+    unknowns = [
+        {"type": "world_state_extension", "payload": {}},
+        {"type": "event_msg", "payload": {"type": "unknown_item_completed"}},
+    ]
+    parsed = parse(parser, snapshot(META, *context, *mirrors, *unknowns))
+    assert (parsed.record_count, parsed.noop_count, parsed.unsupported_count) == (
+        7,
+        4,
+        2,
+    )
+    assert [row["gaps"] for row in parsed.observations] == [
+        [],
+        ["unsupported_content"],
+        ["unsupported_content"],
+    ]
+    assert b"canary" not in canonical(parsed.observations)

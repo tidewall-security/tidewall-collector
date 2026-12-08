@@ -48,8 +48,8 @@
     "src/openaidr/sensor/codex.py": {
       "upstream_path": "src/openaidr/sensor/collectors.py",
       "upstream_sha256": "d3b44aef9dac7862a527ba2f2d5c327fb1d2d2b49cc406ba543729d86238414e",
-      "redistributed_sha256": "31fb620e76fa9abb2f5c111f77302f8ece1a12e7640788c26615aec990a743ed",
-      "change": "Extract Parser.codex, the content_text injection filter and evidence record-ID selection. Keep session/version validation, turn and event classification and native call/result recognition. Remove filename fallback, context enrichment, action mapping, argument/output processing, and synthetic session reopening/termination. Tidewall projects positional evidence and resolves bounded call linkage from the completed selected snapshot. Classify unknown nonempty discriminators within the selected frame bound without retaining them."
+      "redistributed_sha256": "b9a5bae090359c989ad597644440da158c4cc43a0e9a8516277cdfdfd7e95eab",
+      "change": "Extract Parser.codex, the content_text injection filter and evidence record-ID selection. Keep session/version validation, turn and event classification and native call/result recognition. Remove filename fallback, context enrichment, action mapping, argument/output processing, and synthetic session reopening/termination. Tidewall projects positional evidence and resolves bounded call linkage from the completed selected snapshot. Ignore pinned CLI completion mirrors, thread settings, usage and world-state context. Classify unknown nonempty discriminators within the selected frame bound without retaining them."
     },
     "src/openaidr/sensor/collectors.py": {
       "upstream_sha256": "d3b44aef9dac7862a527ba2f2d5c327fb1d2d2b49cc406ba543729d86238414e",

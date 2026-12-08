@@ -1,17 +1,18 @@
 # Tidewall Collector
 
-Tidewall Collector is a Python and POSIX source preview for sending selected agent observations to Tidewall Server. It supports two workflows.
+Tidewall Collector is a Python and POSIX source preview for sending selected agent observations to Tidewall Server. Version 1.1.0 supports three workflows.
 
 | Workflow | What you can try |
 | --- | --- |
 | Synthetic Claude Code fixtures | Import a selected transcript and hook fixture, then ship allowlisted metadata and collector health counters. The fixture path does not assess or block prompts. |
-| Native Codex prompt hook | Run the qualified prompt assessment demo with Codex CLI 0.174.0 on macOS arm64, CPython 3.13.14, and the standalone Qwen detector on Apple MPS. Try the model-based block without signing in. A separate isolated sign-in enables the live benign, report-only, and classifier-outage cases. [Codex quickstart](docs/codex-quickstart.md) · [Historical qualification](docs/codex-prompt-demo.md) |
+| Completed Codex CLI session | Select one completed Codex CLI 0.174.0 rollout with an inherited file descriptor. Import and ship session start, prompt presence and recorded tool call/result metadata, then inspect the session in Tidewall. [Session import guide](docs/codex-session-import.md) |
+| Native Codex prompt hook | Run the qualified prompt assessment demo with Codex CLI 0.174.0 on macOS arm64, CPython 3.13.14, and the standalone Qwen detector on Apple MPS. Try the model-based block without signing in. A separate isolated sign-in enables the live benign, report-only, and classifier-outage cases. [Version 1.0.0 quickstart](docs/codex-quickstart.md) · [Historical qualification](docs/codex-prompt-demo.md) |
 
-Both workflows default to metadata-only collection. Session, tool call, record, stream, and parser identities use an enrollment-local HMAC key. Transcript and hook rows can correlate through the same native IDs within one enrollment. The fixture projection carries allowlisted event kinds, provenance, availability, gaps, and optional verified metadata. Prompt bodies, tool arguments and results, file paths, URLs, and raw identifiers stay in transient fixture input.
+Collection defaults to metadata only. Session, tool call, record, stream, and parser identities use an enrollment-local HMAC key. Synthetic transcript and hook rows can correlate through the same native IDs within one enrollment. A selected Codex rollout has its own session identity and call correlation. The fixture projection carries allowlisted event kinds, provenance, availability, gaps, and optional verified metadata. Prompt bodies, tool arguments and results, file paths, URLs, and raw identifiers stay in transient fixture input.
 
 Sending a selected prompt for transient assessment requires both an administrator-issued capture grant bound to the device and session and a local `--capture` opt-in. The Collector sends the bounded assessment request to the approved [Tidewall Server](https://github.com/tidewall-security/tidewall-server). The Server evaluates policy and calls the separate [Qwen detector](https://github.com/tidewall-security/tidewall-detector) using its own classifier credentials. The result supports the qualified Codex prompt hook’s admission or blocking decision. Model scores are uncalibrated.
 
-The preview scope is explicitly selected fixtures and selected native prompt submissions. It covers prompt admission and blocking in the documented Codex setup. Unattended transcript scanning, tool execution, operating-system command execution, and production performance are outside that qualification.
+The preview scope is explicitly selected fixtures, completed Codex sessions and selected native prompt submissions. It covers prompt admission and blocking in the documented Codex setup. Unattended transcript scanning, tool execution, operating-system command execution, and production performance are outside that qualification.
 
 ## Enrollment and offboarding
 
@@ -33,7 +34,7 @@ only the collector distribution installed.
 ```sh
 python -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .
 python -m venv --without-pip .fixture-runtime
-python -m pip --python .fixture-runtime/bin/python install --no-index --no-deps dist/tidewall_collector-1.0.0-py3-none-any.whl
+python -m pip --python .fixture-runtime/bin/python install --no-index --no-deps dist/tidewall_collector-1.1.0-py3-none-any.whl
 collector=.fixture-runtime/bin/tidewall-collector
 "$collector" --help
 "$collector" recover --help

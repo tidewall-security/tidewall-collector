@@ -175,3 +175,47 @@ assert not set(sys.modules).intersection({
         timeout=8,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_valid_descriptor_stays_unread_until_queue_owner_and_approval_verified(
+    tmp_path, monkeypatch
+):
+    import os
+
+    import pytest
+
+    from test_backend import ORIGIN, REG, Receiver
+    from tidewall_collector.state import QueueState
+    from tidewall_collector.tidewall_backend import BackendError, TidewallBackend
+
+    path = tmp_path / "selected"
+    path.write_bytes(snapshot(META, PROMPT))
+    root = tmp_path / "state"
+    backend = TidewallBackend(root)
+    receiver = Receiver()
+    receiver.refresh_failure = (
+        202,
+        b'{"status":"device_pending","reason":"device_pending","result":null}',
+    )
+    monkeypatch.setattr(backend, "_post", receiver)
+    owner = backend.enrol(ORIGIN, REG, root)
+    with path.open("rb") as source:
+        reads = []
+        pread = os.pread
+
+        def spy(fd, count, offset):
+            if fd == source.fileno():
+                reads.append(offset)
+            return pread(fd, count, offset)
+
+        monkeypatch.setattr(os, "pread", spy)
+        with QueueState.create(tmp_path / "other-queue", owner) as foreign:
+            with pytest.raises(BackendError, match="owner_mismatch"):
+                backend.import_session(owner, foreign, PROFILE, source.fileno())
+        with QueueState.open(root / "queue", owner) as queue:
+            with pytest.raises(BackendError, match="device_pending"):
+                backend.import_session(owner, queue, PROFILE, source.fileno())
+            assert not reads
+            receiver.refresh_failure = None
+            backend.import_session(owner, queue, PROFILE, source.fileno())
+            assert reads[0] == 0
