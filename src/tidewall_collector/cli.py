@@ -1,4 +1,4 @@
-"""Explicit-state commands for synthetic fixture collection."""
+"""Explicit-state commands for Tidewall collection."""
 
 from __future__ import annotations
 
@@ -59,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         "enrol",
         "recover",
         "fixture",
+        "import-session",
         "ship",
         "refresh",
         "status",
@@ -118,6 +119,12 @@ def main(argv: list[str] | None = None) -> int:
                 action="append",
                 default=[],
             )
+        if cmd == "import-session":
+            p.add_argument(
+                "--source-profile", required=True, metavar="codex-cli.transcript.1"
+            )
+            p.add_argument("--transcript-fd", type=int, required=True)
+            p.add_argument("--independent-source", action="store_true")
         if cmd == "offboard":
             p.add_argument("--device-id", type=UUID, required=True)
         if cmd == "ship":
@@ -245,6 +252,25 @@ def main(argv: list[str] | None = None) -> int:
                 if args.command == "fixture":
                     back.ingest_fixture(
                         owner, q, args.fixture_dir, frozenset(args.independent)
+                    )
+                elif args.command == "import-session":
+                    result = back.import_session(
+                        owner,
+                        q,
+                        args.source_profile,
+                        args.transcript_fd,
+                        independent=args.independent_source,
+                    )
+                    print(
+                        json.dumps(
+                            {
+                                "source_id": str(result.source_id),
+                                "observations": result.observations,
+                                "noops": result.noops,
+                                "gaps": result.gaps,
+                                "replayed": result.replayed,
+                            }
+                        )
                     )
                 elif args.command == "ship":
                     if args.resume_contract:

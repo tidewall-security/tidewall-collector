@@ -19,6 +19,7 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -30,6 +31,9 @@ if __name__ != "__main__":
     from .reader import read_fixture
     from .state import InvalidHead, Owner, QueueState, require_sqlite_serialize
 
+if TYPE_CHECKING:
+    from .selected_source import ImportResult
+
 
 class BackendError(ValueError):
     def __init__(self, code: str):
@@ -39,6 +43,7 @@ class BackendError(ValueError):
 
 DEADLINE = 5.0
 OBSERVATIONS = "/v1/collector/observations"
+OBSERVATION_PATHS = {1: OBSERVATIONS, 2: "/v2/collector/observations"}
 HEARTBEAT = "/v1/collector/heartbeat"
 REGISTRATION = "/v1/devices/enrol"
 CREDENTIALS = "credentials.json"
@@ -109,7 +114,10 @@ def canonical_origin(value: str, *, fixture_loopback: bool) -> str:
 
 
 def _write_status_only(path: str, status: int) -> bool:
-    return path in (OBSERVATIONS, HEARTBEAT) and status not in (200, 422)
+    return (path in OBSERVATION_PATHS.values() or path == HEARTBEAT) and status not in (
+        200,
+        422,
+    )
 
 
 def _wire_worker() -> int:
@@ -790,9 +798,12 @@ class TidewallBackend:
                     continue
                 if pending is None:
                     return 0
+                path = OBSERVATION_PATHS.get(pending.version)
+                if path is None:
+                    raise BackendError("contract_mismatch")
                 status, body = self._post(
                     owner.origin,
-                    OBSERVATIONS,
+                    path,
                     data["access"],
                     pending.body,
                     admission.MAX_BATCH,
@@ -881,6 +892,27 @@ class TidewallBackend:
             if data["status"] == "device_pending":
                 self._refresh(state, owner, data, queue)
             read_fixture(directory, owner, queue, independent=independent)
+
+    def import_session(
+        self,
+        owner: Owner,
+        queue: QueueState,
+        profile: str,
+        fd: int,
+        *,
+        independent: bool = False,
+    ) -> ImportResult:
+        from .transcript_contract import PROFILE
+
+        if profile != PROFILE:
+            raise BackendError("invalid_arguments")
+        with self._locked() as state:
+            data = self._queue(state, owner, queue)
+            if data["status"] == "device_pending":
+                self._refresh(state, owner, data, queue)
+            from .selected_source import import_selected_fd
+
+            return import_selected_fd(queue, owner, fd, independent=independent)
 
     def status(self, owner: Owner, queue: QueueState) -> dict:
         with self._locked() as state:
