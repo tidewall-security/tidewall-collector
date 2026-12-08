@@ -84,9 +84,9 @@ so pip emits the qualified console-script launcher.
 | Input | Qualified identity |
 | --- | --- |
 | Collector wheel source | `347542c3be372e9b82928e68ead59ca4d2a4eb04` |
-| Demo script revision | `38237d99816f8b9f4361641b31edb3fe18deb655` |
+| Demo script revision | `4f97658438278a2e9f60ae340236a1fd8d2da1c5` |
 | Wheel | `tidewall_collector-1.1.0-py3-none-any.whl` |
-| Wheel SHA-256 | `4e33b9eb5a0cfb5d6e2b404ec5603d9f18baaa400d03ff42af09279051b37859` |
+| Wheel SHA-256 | `9d91d1b0c5331a95d2b034040b2a259925f58d2d06ee8909c69a3415b1e1b277` |
 | Server runtime source | `37ab0807b5c9de7d79564c156a27833177e0915f` |
 | OpenAIDR parser ancestry | `7ec2891b0904dad621bb13f24312121d05d4ca03` |
 
@@ -99,16 +99,16 @@ set -eu
 umask 077
 Q="$(mktemp -d /private/tmp/twcs.XXXXXX)"
 mkdir "$Q/source" "$Q/dist"
-git -C "$COLLECTOR_REPO" archive 347542c3be372e9b82928e68ead59ca4d2a4eb04 | tar -x -C "$Q/source"
+(umask 022; git -C "$COLLECTOR_REPO" archive 347542c3be372e9b82928e68ead59ca4d2a4eb04 | tar -x -C "$Q/source")
 git clone --quiet --no-hardlinks "$COLLECTOR_REPO" "$Q/harness"
-git -C "$Q/harness" checkout --quiet --detach 38237d99816f8b9f4361641b31edb3fe18deb655
+git -C "$Q/harness" checkout --quiet --detach 4f97658438278a2e9f60ae340236a1fd8d2da1c5
 (
   umask 022
   SOURCE_DATE_EPOCH=315532800 "$BUILD_PY" -m pip wheel --no-index --no-deps \
     --no-build-isolation --wheel-dir "$Q/dist" "$Q/source"
 )
 WHEEL="$Q/dist/tidewall_collector-1.1.0-py3-none-any.whl"
-printf '%s  %s\n' 4e33b9eb5a0cfb5d6e2b404ec5603d9f18baaa400d03ff42af09279051b37859 "$WHEEL" | shasum -a 256 -c -
+printf '%s  %s\n' 9d91d1b0c5331a95d2b034040b2a259925f58d2d06ee8909c69a3415b1e1b277 "$WHEEL" | shasum -a 256 -c -
 "$BUILD_PY" -m venv --without-pip "$Q/rt"
 "$BUILD_PY" -m pip --python "$Q/rt/bin/python" install --no-index --no-deps "$WHEEL"
 "$BUILD_PY" "$Q/harness/scripts/codex_collection_demo.py" \
