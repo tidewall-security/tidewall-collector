@@ -84,7 +84,7 @@ so pip emits the qualified console-script launcher.
 | Input | Qualified identity |
 | --- | --- |
 | Collector wheel source | `347542c3be372e9b82928e68ead59ca4d2a4eb04` |
-| Demo script revision | `4f97658438278a2e9f60ae340236a1fd8d2da1c5` |
+| Demo script revision | `648a33bad87573f4530169adf3d56b5d04bd640e` |
 | Wheel | `tidewall_collector-1.1.0-py3-none-any.whl` |
 | Wheel SHA-256 | `9d91d1b0c5331a95d2b034040b2a259925f58d2d06ee8909c69a3415b1e1b277` |
 | Server runtime source | `37ab0807b5c9de7d79564c156a27833177e0915f` |
@@ -101,7 +101,7 @@ Q="$(mktemp -d /private/tmp/twcs.XXXXXX)"
 mkdir "$Q/source" "$Q/dist"
 (umask 022; git -C "$COLLECTOR_REPO" archive 347542c3be372e9b82928e68ead59ca4d2a4eb04 | tar -x -C "$Q/source")
 git clone --quiet --no-hardlinks "$COLLECTOR_REPO" "$Q/harness"
-git -C "$Q/harness" checkout --quiet --detach 4f97658438278a2e9f60ae340236a1fd8d2da1c5
+git -C "$Q/harness" checkout --quiet --detach 648a33bad87573f4530169adf3d56b5d04bd640e
 (
   umask 022
   SOURCE_DATE_EPOCH=315532800 "$BUILD_PY" -m pip wheel --no-index --no-deps \
@@ -120,8 +120,10 @@ cat "$Q/collection.json"
 The demo uses a new private home, Codex home and work directory. A scripted
 loopback Responses provider issues a single dynamic tool call. Its handler
 reads one generated fixture. A macOS network policy restricts the native
-process to that provider port and denies reads from the real home. Codex
-exits after stdin EOF before the Collector opens the selected rollout. The
+version check and app-server to that provider port and denies reads from the real home. Codex
+exits after stdin EOF. The demo opens the RPC-reported rollout through owned,
+non-symlink directory descriptors and passes that same file descriptor to
+both imports. The receipt identifies the verified harness revision. The
 installed Collector and a migrated local Server return the observations
 through the same scoped API used by Sessions.
 
