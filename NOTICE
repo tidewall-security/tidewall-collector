@@ -30,3 +30,9 @@ Tidewall modified src/openaidr/sensor/spool.py to bound segment and record
 sizes, fsync positioned JSONL appends, recover partial writes and preserve
 unread segments under the enrollment journal's capacity and cursor rules.
 It reclaims retired prefixes with a journaled in-place copy and file fsync.
+
+Tidewall extracted the Codex parser branch and its prompt-presence and
+identity logic from the same upstream src/openaidr/sensor/collectors.py into
+src/openaidr/sensor/codex.py. The modified extraction classifies bounded
+selected transcript records without retaining their content or deriving
+identities from filenames.

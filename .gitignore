@@ -26,6 +26,7 @@ otelcol-tidewall
 !/vendor/openaidr/src/openaidr/guardrail/__init__.py
 !/vendor/openaidr/src/openaidr/guardrail/hooks.py
 !/vendor/openaidr/src/openaidr/sensor/__init__.py
+!/vendor/openaidr/src/openaidr/sensor/codex.py
 !/vendor/openaidr/src/openaidr/sensor/collectors.py
 !/vendor/openaidr/src/openaidr/sensor/spool.py
 !/vendor/openaidr/packages/common/src/openaidr_common/__init__.py

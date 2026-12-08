@@ -45,6 +45,12 @@
       "upstream_sha256": "681c4321535d980446a1ba64ff1a645231e14fab09e960b1cf5242da01f2cf9f",
       "redistributed_sha256": "681c4321535d980446a1ba64ff1a645231e14fab09e960b1cf5242da01f2cf9f"
     },
+    "src/openaidr/sensor/codex.py": {
+      "upstream_path": "src/openaidr/sensor/collectors.py",
+      "upstream_sha256": "d3b44aef9dac7862a527ba2f2d5c327fb1d2d2b49cc406ba543729d86238414e",
+      "redistributed_sha256": "a5361af19c0b03762694992e6c09a941c85d67d488e94d76eddd6116ae9acd0f",
+      "change": "Extract Parser.codex, the content_text injection filter and evidence record-ID selection. Keep session/version validation, turn and event classification and native call/result recognition. Remove filename fallback, context enrichment, action mapping, argument/output processing, and synthetic session reopening/termination. Tidewall projects positional evidence and resolves bounded call linkage from the completed selected snapshot."
+    },
     "src/openaidr/sensor/collectors.py": {
       "upstream_sha256": "d3b44aef9dac7862a527ba2f2d5c327fb1d2d2b49cc406ba543729d86238414e",
       "redistributed_sha256": "ec4b8cd7f82696b0154756b9ecd7a2023f10d2089a45b6f2ae3933be42c16293",

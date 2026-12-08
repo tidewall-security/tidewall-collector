@@ -26,6 +26,7 @@ py-modules = [
     "openaidr.core.toolmap",
     "openaidr.guardrail.__init__",
     "openaidr.guardrail.hooks",
+    "openaidr.sensor.codex",
     "openaidr.sensor.collectors",
     "openaidr.sensor.spool",
     "openaidr_common.event",
