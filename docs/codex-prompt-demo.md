@@ -8,7 +8,7 @@ the original qualification with its historical wheel.
 
 ## Build and select the artifacts
 
-Use CPython 3.13.14, pip 26.1.2, setuptools 84.2.1, wheel 0.48.0 and packaging 26.3 in the existing rehearsal build environment. From this checkout, set `BUILD_PY` to its absolute Python path and build the reviewed Collector source into a short physical install path. The runtime has no pip and no other installed distribution.
+Use CPython 3.13.14, pip 26.1.2, setuptools 84.2.1, wheel 0.48.0 and packaging 26.3 in the existing rehearsal build environment. From a Collector checkout containing the historical revisions, set `BUILD_PY` to its absolute Python path and build the reviewed Collector source into a short physical install path. The runtime has no pip and no other installed distribution.
 
 ```sh
 set -eu
@@ -16,6 +16,9 @@ SOURCE_REV=004a01d56aaa54905d15fe07ff80e47167929973
 BUILD_ROOT=$(mktemp -d /private/tmp/tw-codex-XXXXXXXX)
 export SOURCE_DATE_EPOCH=315532800 PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 mkdir "$BUILD_ROOT/src" "$BUILD_ROOT/dist"
+git clone --quiet --no-hardlinks . "$BUILD_ROOT/oracle"
+git -C "$BUILD_ROOT/oracle" checkout --quiet --detach d0f470f40b42c6f0084ca2dff45910095f5a0de2
+ORACLE="$BUILD_ROOT/oracle/scripts/codex_prompt_demo.py"
 git archive "$SOURCE_REV" | tar -xf - -C "$BUILD_ROOT/src"
 "$BUILD_PY" -c 'from importlib.metadata import version; import sys; assert sys.version_info[:3] == (3,13,14) and [version(p) for p in ("pip","setuptools","wheel","packaging")] == ["26.1.2","84.2.1","0.48.0","26.3"]'
 "$BUILD_PY" -m pip wheel --no-deps --no-cache-dir --no-build-isolation \
@@ -39,7 +42,7 @@ The default Codex path addresses the physical Rust executable bundled in the mac
 Use this mode without signing in. The native Codex Responses provider points at an owned rejecting HTTP observer on literal loopback and receives a synthetic key. Select a new receipt path in a private directory.
 
 ```sh
-"$BUILD_PY" scripts/codex_prompt_demo.py --mode local-denied \
+"$BUILD_PY" "$ORACLE" --mode local-denied \
   --collector "$COLLECTOR" --collector-wheel "$COLLECTOR_WHEEL" \
   --collector-wheel-sha256 4fd465a5c345fcffa1d15bcb0f1c89747c027f7b1771e708bf7f43d1e65c3537 \
   --server-root "$SERVER" --detector-python "$MODEL_PYTHON" \

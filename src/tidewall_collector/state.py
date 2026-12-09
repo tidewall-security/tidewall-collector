@@ -1,5 +1,6 @@
-"""Durable, single-writer enrollment queue for the explicit fixture collector."""
+"""Durable, single-writer enrollment queue for admitted agent metadata."""
 
+import base64
 import fcntl
 import hmac
 import json
@@ -7,8 +8,9 @@ import os
 import sqlite3
 import stat
 import time
+import zlib
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from itertools import islice
@@ -105,12 +107,13 @@ class PendingBatch:
     batch_id: UUID
     expected_cursor: tuple[int, int]
     rows: tuple[PendingRow, ...]
+    version: int = 1
 
     @property
     def body(self) -> bytes:
         return canonical(
             {
-                "version": 1,
+                "version": self.version,
                 "enrollment_id": str(self.owner.device_id),
                 "batch_id": str(self.batch_id),
                 "rows": [
@@ -469,7 +472,7 @@ class QueueState:
 
     def projection_key(self, owner: Owner) -> bytes:
         with self._operation(owner) as j:
-            if j["contract"] != admission.CONTRACT:
+            if not admission.known_contract(j["contract"]):
                 raise QueueError("contract_mismatch")
             return self._key
 
@@ -497,7 +500,7 @@ class QueueState:
 
     def _recover(self, j: dict) -> None:
         self._inventory(j)
-        if j["contract"] != admission.CONTRACT:
+        if not admission.known_contract(j["contract"]):
             return
         if j.get("compact"):
             self._finish_compaction(j)
@@ -510,7 +513,7 @@ class QueueState:
 
     def reconcile(self, owner: Owner) -> None:
         with self._operation(owner) as j:
-            if j["contract"] == admission.CONTRACT:
+            if admission.known_contract(j["contract"]):
                 self._reclaim_due_prefix(j, max(int(time.time()), j["clock"]))
             self._blocked = False
 
@@ -532,7 +535,7 @@ class QueueState:
         losses: tuple[str, ...] = (),
     ) -> Disposition:
         with self._operation(owner) as j:
-            if j["contract"] != admission.CONTRACT:
+            if not admission.known_contract(j["contract"]):
                 raise QueueError("contract_mismatch")
             if (
                 not isinstance(stream, UUID)
@@ -540,7 +543,13 @@ class QueueState:
                 or not admission.integer(end, start + 1)
             ):
                 raise QueueError("invalid_position")
-            current = j["streams"].get(str(stream), 0)
+            stream_id = str(stream)
+            if any(
+                slot["stream"] == stream_id
+                for slot in j.get("selected_sources", {}).values()
+            ):
+                raise QueueError("invalid_position")
+            current = j["streams"].get(stream_id, 0)
             if end <= current:
                 return Disposition(current, 0, ())
             if start != current:
@@ -549,59 +558,154 @@ class QueueState:
                 raise QueueError("invalid_shape")
             self._expire(j)
             counts = Counter(losses)
-            rows = []
-            used = sum(j["segments"].values())
-            seg = j["last_segment"]
-            offset = j["segments"].get(str(seg), 0)
-            if not offset:
-                seg += 1
             clock = max(j["clock"], int(time.time()))
-            ordinal = j["next_ordinal"]
-            remaining_intent = PAYLOAD_LIMIT - len(canonical(j)) - 1024
-            for o in observations:
-                try:
-                    admission.validate_observation(o)
-                except admission.Invalid:
-                    counts["invalid_shape"] += 1
-                    continue
-                sha = digest(canonical(o))
-                row = [ordinal, clock, sha, self._seal(ordinal, clock, sha), o]
-                size = len(canonical(row)) + 1
-                # Leave journal space for checkpoint, positions and loss evidence.
-                if (
-                    used + size > DATA_LIMIT
-                    or size > SEGMENT_LIMIT
-                    or size + 64 > remaining_intent
-                ):
-                    counts["capacity_rejected"] += 1
-                    continue
-                if ordinal > admission.MAX_INT:
-                    raise QueueError("blocked_storage")
-                if offset + size > SEGMENT_LIMIT:
-                    seg, offset = seg + 1, 0
-                rows.append([seg, offset, row])
-                remaining_intent -= size + 64
-                used += size
-                ordinal += 1
-                offset += size
+            rows = self._plan_rows(j, observations, clock, counts)
             j["intent"] = {
-                "stream": str(stream),
+                "stream": stream_id,
                 "start": start,
                 "end": end,
                 "rows": rows,
                 "loss": dict(counts),
                 "clock": clock,
             }
-            self._boundary("before_intent")
-            self._save(j)
-            self._boundary("after_intent")
-            self._finish_record(j)
-            self._blocked = False
+            self._commit_record(j, rows)
             return Disposition(end, len(rows), tuple(sorted(counts.items())))
 
-    def _finish_record(self, j: dict) -> None:
+    def _plan_rows(
+        self,
+        j: dict,
+        observations: Sequence[dict],
+        clock: int,
+        counts: Counter | None,
+    ) -> list:
+        """Plan the exact sealed spool bytes. Selected imports refuse any row loss."""
+        rows = []
+        used = sum(j["segments"].values())
+        seg = j["last_segment"]
+        offset = j["segments"].get(str(seg), 0)
+        if not offset:
+            seg += 1
+        ordinal = j["next_ordinal"]
+        remaining_intent = (
+            PAYLOAD_LIMIT - len(canonical(j)) - 1024 if counts is not None else 0
+        )
+        for o in observations:
+            if counts is None:
+                if admission.row_version(o, admission.COMBINED_CONTRACT) != 2:
+                    raise admission.Invalid()
+            else:
+                try:
+                    admission.validate_observation(o)
+                except admission.Invalid:
+                    counts["invalid_shape"] += 1
+                    continue
+            sha = digest(canonical(o))
+            row = [ordinal, clock, sha, self._seal(ordinal, clock, sha), o]
+            size = len(canonical(row)) + 1
+            if (
+                used + size > DATA_LIMIT
+                or size > SEGMENT_LIMIT
+                or (counts is not None and size + 64 > remaining_intent)
+            ):
+                if counts is None:
+                    raise QueueError("capacity_rejected")
+                counts["capacity_rejected"] += 1
+                continue
+            if ordinal > admission.MAX_INT:
+                raise QueueError("blocked_storage")
+            if offset + size > SEGMENT_LIMIT:
+                seg, offset = seg + 1, 0
+            rows.append([seg, offset, row])
+            remaining_intent -= size + 64
+            used += size
+            ordinal += 1
+            offset += size
+        return rows
+
+    @staticmethod
+    def _segment_ends(rows: list) -> list:
+        # The released reader inventories each segment using its final planned
+        # frame. Retain these real frames so all partial-write sizes are known.
+        return list({entry[0]: entry for entry in rows}.values())
+
+    def _admit_selected(
+        self, j: dict, physical: str, slot: dict, observations: tuple[dict, ...]
+    ) -> None:
+        self._expire(j)
+        clock = max(j["clock"], int(time.time()))
+        try:
+            rows = self._plan_rows(j, observations, clock, None)
+        except admission.Invalid:
+            raise QueueError("invalid_shape") from None
+        j["intent"] = {
+            "stream": slot["stream"],
+            "start": 0,
+            "end": 1,
+            "clock": clock,
+            "loss": {},
+            "selected": [physical, slot],
+            "rows": self._segment_ends(rows),
+            "packed": base64.b64encode(zlib.compress(canonical(observations))).decode(
+                "ascii"
+            ),
+        }
+        j["contract"] = admission.COMBINED_CONTRACT
+        # Keep room for a heartbeat even while a legacy reader holds this intent.
+        if len(canonical(j)) + 4096 > PAYLOAD_LIMIT:
+            raise QueueError("capacity_rejected")
+        self._commit_record(j, rows)
+
+    def _commit_record(self, j: dict, rows: list) -> None:
+        self._boundary("before_intent")
+        self._save(j)
+        self._boundary("after_intent")
+        self._finish_record(j, rows)
+        self._blocked = False
+
+    def _selected_rows(self, j: dict) -> list:
+        from . import codex_transcript, transcript_contract
+
         intent = j["intent"]
-        for i, (seg, start, row) in enumerate(intent["rows"]):
+        slot = intent["selected"][1]
+        if (
+            j["contract"] != admission.COMBINED_CONTRACT
+            or slot["contract"] != transcript_contract.CONTRACT
+            or slot["profile"] != transcript_contract.PROFILE
+        ):
+            raise QueueError("contract_mismatch")
+        # Canonical array delimiters add one byte per observation plus one.
+        limit = (
+            codex_transcript.MAX_PROJECTED_BYTES + codex_transcript.MAX_OBSERVATIONS + 1
+        )
+        try:
+            inflater = zlib.decompressobj()
+            data = inflater.decompress(
+                base64.b64decode(intent["packed"], validate=True), limit + 1
+            )
+            if len(data) > limit or not inflater.eof or inflater.unused_data:
+                raise ValueError
+            observations = json.loads(data)
+            if (
+                type(observations) is not list
+                or not 1 <= len(observations) <= codex_transcript.MAX_OBSERVATIONS
+                or len(data) - len(observations) - 1
+                > codex_transcript.MAX_PROJECTED_BYTES
+                or len(observations) != slot["counts"][0]
+                or intent["stream"] != slot["stream"]
+            ):
+                raise ValueError
+            rows = self._plan_rows(j, observations, intent["clock"], None)
+            if self._segment_ends(rows) != intent["rows"]:
+                raise ValueError
+        except (ValueError, KeyError, TypeError, zlib.error, RecursionError):
+            raise QueueError("quarantined") from None
+        return rows
+
+    def _finish_record(self, j: dict, rows: list | None = None) -> None:
+        intent = j["intent"]
+        if rows is None:
+            rows = self._selected_rows(j) if "selected" in intent else intent["rows"]
+        for i, (seg, start, row) in enumerate(rows):
             line = canonical(row) + b"\n"
             try:
                 self._spool.write_at(seg, start, line)
@@ -611,7 +715,10 @@ class QueueState:
                 self._boundary("after_first_row")
             j["segments"][str(seg)] = start + len(line)
             j["last_segment"] = seg
-        n = len(intent["rows"])
+        n = len(rows)
+        if "selected" in intent:
+            physical, slot = intent["selected"]
+            j.setdefault("selected_sources", {})[physical] = slot
         j["pending"] += n
         j["next_ordinal"] += n
         j["clock"] = intent["clock"]
@@ -835,14 +942,18 @@ class QueueState:
     def _batch(self, j: dict, batch_id: UUID, limit: int) -> PendingBatch | None:
         rows: list[PendingRow] = []
         sources = set()
+        version = 1
         for r in self._rows(j):
             o = json.loads(r.data)
             try:
-                admission.validate_observation(o)
+                candidate = admission.row_version(o, j["contract"])
             except admission.Invalid:
                 if not rows:
                     raise InvalidHead(r.ordinal, r.digest) from None
                 break
+            if rows and version != candidate:
+                break
+            version = candidate
             source = o["source"]
             key = (
                 source["channel"],
@@ -855,7 +966,12 @@ class QueueState:
             rows.append(r)
             # At most 32 rows and a bounded envelope, measured as actual wire bytes.
             p = PendingBatch(
-                self.owner, self.generation, batch_id, tuple(j["cursor"]), tuple(rows)
+                self.owner,
+                self.generation,
+                batch_id,
+                tuple(j["cursor"]),
+                tuple(rows),
+                version,
             )
             if len(p.body) > admission.MAX_BATCH:
                 rows.pop()
@@ -865,7 +981,12 @@ class QueueState:
         if not rows:
             return None
         return PendingBatch(
-            self.owner, self.generation, batch_id, tuple(j["cursor"]), tuple(rows)
+            self.owner,
+            self.generation,
+            batch_id,
+            tuple(j["cursor"]),
+            tuple(rows),
+            version,
         )
 
     def next_batch(self, owner: Owner, limit: int = 32) -> PendingBatch | None:
@@ -873,20 +994,27 @@ class QueueState:
             if not admission.integer(limit, 1, 32):
                 raise QueueError("invalid_limit")
             if (
-                j["contract"] != admission.CONTRACT
+                not admission.known_contract(j["contract"])
                 or j["status"] == "contract_mismatch"
             ):
                 raise QueueError("contract_mismatch")
             self._expire(j)
             batch = self._batch(j, uuid4(), limit)
-            j["flight"] = (
-                [str(batch.batch_id), list(batch.expected_cursor), len(batch.rows)]
-                if batch
-                else None
-            )
+            j["flight"] = self._flight_key(batch) if batch else None
             self._save(j)
             self._blocked = False
             return batch
+
+    @staticmethod
+    def _flight_key(pending: PendingBatch) -> list:
+        flight = [
+            str(pending.batch_id),
+            list(pending.expected_cursor),
+            len(pending.rows),
+        ]
+        if pending.version != 1:
+            flight.append(pending.version)
+        return flight
 
     def apply_receipt(
         self, owner: Owner, pending: PendingBatch, response: bytes
@@ -895,17 +1023,25 @@ class QueueState:
             if (
                 owner != pending.owner
                 or self.generation != pending.generation
+                or not admission.integer(pending.version, 1, 2)
                 or type(response) is not bytes
                 or len(response) > admission.MAX_BATCH
             ):
                 raise QueueError("invalid_receipt")
             key = [str(pending.batch_id), digest(response)]
+            if pending.version == 2:
+                key.append(2)
             if j["last_receipt"] == key:
                 return 0
             if self._invalid_flight(j, pending):
                 raise QueueError("contract_mismatch")
             try:
-                outcomes = admission.receipt(
+                verify = admission.receipt
+                if pending.version == 2:
+                    from . import transcript_contract
+
+                    verify = transcript_contract.receipt
+                outcomes = verify(
                     response,
                     str(owner.device_id),
                     str(pending.batch_id),
@@ -920,21 +1056,28 @@ class QueueState:
     def _invalid_flight(
         self, j: dict, pending: PendingBatch
     ) -> tuple[tuple[int, str], ...]:
-        if j["contract"] != admission.CONTRACT or j["status"] == "contract_mismatch":
+        if (
+            not admission.known_contract(j["contract"])
+            or j["status"] == "contract_mismatch"
+        ):
             raise QueueError("contract_mismatch")
         flight = j["flight"]
         if (
             pending.owner != self.owner
             or pending.generation != self.generation
             or list(pending.expected_cursor) != j["cursor"]
-            or flight != [str(pending.batch_id), j["cursor"], len(pending.rows)]
+            or not admission.integer(pending.version, 1, 2)
+            or flight != self._flight_key(pending)
             or tuple(islice(self._rows(j), len(pending.rows))) != pending.rows
         ):
             raise QueueError("stale_receipt")
         invalid = []
         for row in pending.rows:
             try:
-                admission.validate_observation(json.loads(row.data))
+                admission.require(
+                    admission.row_version(json.loads(row.data), j["contract"])
+                    == pending.version
+                )
             except admission.Invalid:
                 invalid.append((row.ordinal, row.digest))
         return tuple(invalid)
@@ -957,7 +1100,7 @@ class QueueState:
     ) -> None:
         with self._operation(owner) as j:
             if (
-                j["contract"] != admission.CONTRACT
+                not admission.known_contract(j["contract"])
                 or j["status"] == "contract_mismatch"
             ):
                 raise QueueError("contract_mismatch")
@@ -967,7 +1110,7 @@ class QueueState:
             if row.digest != admission_digest:
                 raise QueueError("quarantined")
             try:
-                admission.validate_observation(json.loads(row.data))
+                admission.row_version(json.loads(row.data), j["contract"])
             except admission.Invalid:
                 self._terminal(j, [row], ["row_schema_invalid"])
             else:
@@ -984,7 +1127,7 @@ class QueueState:
             self._inventory(j)
             if (
                 not self._blocked
-                and j["contract"] == admission.CONTRACT
+                and admission.known_contract(j["contract"])
                 and j["intent"] is None
                 and j["terminal"] is None
             ):
@@ -997,7 +1140,7 @@ class QueueState:
                 s["tail"] or s["sealed"] for s in j["sources"].values()
             ):
                 status = "source_incomplete"
-            if j["contract"] != admission.CONTRACT:
+            if not admission.known_contract(j["contract"]):
                 status = "contract_mismatch"
             if self._blocked:
                 status = "blocked_storage"

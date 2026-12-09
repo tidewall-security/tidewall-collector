@@ -19,6 +19,7 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -30,6 +31,9 @@ if __name__ != "__main__":
     from .reader import read_fixture
     from .state import InvalidHead, Owner, QueueState, require_sqlite_serialize
 
+if TYPE_CHECKING:
+    from .selected_source import ImportResult
+
 
 class BackendError(ValueError):
     def __init__(self, code: str):
@@ -39,6 +43,10 @@ class BackendError(ValueError):
 
 DEADLINE = 5.0
 OBSERVATIONS = "/v1/collector/observations"
+OBSERVATION_PATHS = {1: OBSERVATIONS, 2: "/v2/collector/observations"}
+# The released pre-v2 receiver emits this exact JSON for an approved collector
+# writing outside its v1 route allowlist. Other 403 responses still suspend it.
+PRE_V2_ENDPOINT_REFUSAL = b'{"detail":"Collector write endpoint required"}'
 HEARTBEAT = "/v1/collector/heartbeat"
 REGISTRATION = "/v1/devices/enrol"
 CREDENTIALS = "credentials.json"
@@ -108,8 +116,17 @@ def canonical_origin(value: str, *, fixture_loopback: bool) -> str:
         raise BackendError("invalid_origin") from None
 
 
+def _v2_forbidden(path: str, status: int) -> bool:
+    return path == OBSERVATION_PATHS[2] and status == 403
+
+
 def _write_status_only(path: str, status: int) -> bool:
-    return path in (OBSERVATIONS, HEARTBEAT) and status not in (200, 422)
+    if _v2_forbidden(path, status):
+        return False
+    return (path in OBSERVATION_PATHS.values() or path == HEARTBEAT) and status not in (
+        200,
+        422,
+    )
 
 
 def _wire_worker() -> int:
@@ -164,6 +181,8 @@ def _wire_worker() -> int:
                     return 0
                 if capability and status != 200:
                     limit = 256
+                elif _v2_forbidden(path, status):
+                    limit = len(PRE_V2_ENDPOINT_REFUSAL)
                 elif status == 422:
                     limit = 128
                 media = response.headers.get_all("Content-Type", [])
@@ -257,7 +276,9 @@ def _post(
     status = int(header) if newline and header.isdigit() else 0
     if status and _write_status_only(path, status):
         return status, b""
-    if status == 422 and (worker.returncode or timed_out):
+    if (status == 422 or _v2_forbidden(path, status)) and (
+        worker.returncode or timed_out
+    ):
         return status, b""
     if timed_out:
         raise BackendError("timeout")
@@ -790,9 +811,12 @@ class TidewallBackend:
                     continue
                 if pending is None:
                     return 0
+                path = OBSERVATION_PATHS.get(pending.version)
+                if path is None:
+                    raise BackendError("contract_mismatch")
                 status, body = self._post(
                     owner.origin,
-                    OBSERVATIONS,
+                    path,
                     data["access"],
                     pending.body,
                     admission.MAX_BATCH,
@@ -800,6 +824,9 @@ class TidewallBackend:
                 self._check_reply(state, owner, data, queue)
                 if status == 200:
                     return queue.apply_receipt(owner, pending, body)
+                if _v2_forbidden(path, status) and body == PRE_V2_ENDPOINT_REFUSAL:
+                    queue.set_contract_mismatch(owner)
+                    raise BackendError("contract_mismatch")
                 if status in (401, 403):
                     self._authorization(state, owner, data, queue, status, refreshed)
                     refreshed = True
@@ -881,6 +908,27 @@ class TidewallBackend:
             if data["status"] == "device_pending":
                 self._refresh(state, owner, data, queue)
             read_fixture(directory, owner, queue, independent=independent)
+
+    def import_session(
+        self,
+        owner: Owner,
+        queue: QueueState,
+        profile: str,
+        fd: int,
+        *,
+        independent: bool = False,
+    ) -> ImportResult:
+        from .transcript_contract import PROFILE
+
+        if profile != PROFILE:
+            raise BackendError("invalid_arguments")
+        with self._locked() as state:
+            data = self._queue(state, owner, queue)
+            if data["status"] == "device_pending":
+                self._refresh(state, owner, data, queue)
+            from .selected_source import import_selected_fd
+
+            return import_selected_fd(queue, owner, fd, independent=independent)
 
     def status(self, owner: Owner, queue: QueueState) -> dict:
         with self._locked() as state:

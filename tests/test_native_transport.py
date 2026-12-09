@@ -54,7 +54,7 @@ def receiver():
             data = self.rfile.read(int(self.headers["Content-Length"]))
             self.server.seen.append((self.path, dict(self.headers), data))
             body = self.server.reply(data)
-            self.send_response(200)
+            self.send_response(getattr(self.server, "reply_status", 200))
             self.send_header("Content-Type", "application/json")
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
@@ -123,6 +123,31 @@ def test_native_transport_original_deadline_and_identity_body(receiver, monkeypa
         post(b"{}", 0.22)
     assert time.monotonic() - started < 0.6
     assert len(receiver.seen) == len(workers) == 3
+
+
+def test_released_403_detail_body_is_scoped_to_v2_write_handling(receiver):
+    origin = f"http://127.0.0.1:{receiver.server_port}"
+    detail = b'{"detail":"Collector write endpoint required"}'
+    receiver.reply_status = 403
+    receiver.reply = lambda request: detail
+    for path in ("/v1/collector/observations", "/v1/collector/heartbeat"):
+        assert _post(origin, path, "at_fixture", b"{}", 1024) == (403, b"")
+    assert _post(origin, "/v2/collector/observations", "at_fixture", b"{}", 1024) == (
+        403,
+        detail,
+    )
+    # The native transport preserves its own refusal body and validator.
+    status, body = _post(
+        origin,
+        "/v1/native-prompt/decisions",
+        "at_fixture",
+        b"{}",
+        1024,
+        capability="a" * 43,
+    )
+    assert status == 403 and body == detail
+    with pytest.raises(ValueError):
+        wire.parse("NativeRefusal", body)
 
 
 def _installed_call(cli, state, work, command, *args, streams=(), data=b""):
@@ -387,6 +412,7 @@ def test_wheel_native_import_closure(installed, tmp_path):
             "openaidr/core/files.py",
             "openaidr/core/hook_protocol.py",
             "openaidr/core/toolmap.py",
+            "openaidr/sensor/codex.py",
             "openaidr/sensor/collectors.py",
             "openaidr/sensor/spool.py",
             "openaidr_common/event.py",
@@ -429,6 +455,14 @@ sys.addaudithook(audit)
 from tidewall_collector import native_hook,cli
 from openaidr.guardrail.hooks import native_response
 assert native_response("claude-code","UserPromptSubmit","deny","Blocked by Tidewall policy",{})[1]["decision"]=="block"
+from uuid import UUID
+from tidewall_collector.codex_transcript import parse_snapshot
+rows = parse_snapshot(
+    b'{"type":"session_meta","payload":{"id":"private-canary","cli_version":"0.174.0"}}' + bytes([10]),
+    key=bytes(32), source_id=UUID("12345678-abcd-4000-8000-000000000004"), adapter_version="1.0.0",
+).observations
+assert [row["kind"] for row in rows] == ["session.start"]
+assert "private-canary" not in repr(rows)
 for name,module in sys.modules.copy().items():
     if name.split(".")[0] not in sys.stdlib_module_names:
         assert name.split(".")[0] in {"openaidr","openaidr_common","tidewall_collector","__main__"},name

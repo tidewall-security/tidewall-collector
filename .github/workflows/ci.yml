@@ -23,7 +23,7 @@ jobs:
         shell: bash
     env:
       PYTHON_VERSION: "3.13.14"
-      QUALIFIED_WHEEL_SHA256: 4606d26b1570c8f51cf9c60e2f2c9f2b8f7e6201ff33fdb8fb69be5b6f8ee1f9
+      QUALIFIED_WHEEL_SHA256: 57a49fb264956875217a52188b8cb480ed3438d477533483d186ce4beee7004e
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
       TOKENIZERS_PARALLELISM: "false"
@@ -40,7 +40,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: tidewall-security/tidewall-server
-          ref: ac8810c654712759b114e88360cb72568b997b12
+          ref: 37ab0807b5c9de7d79564c156a27833177e0915f
           path: server-current
           persist-credentials: false
 

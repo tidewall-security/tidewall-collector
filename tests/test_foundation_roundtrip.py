@@ -26,10 +26,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SERVER = os.environ.get("TIDEWALL_SERVER_ROOT")
 
 
-# The fixture controls the socket and lifespan only. Every application request
-# passes through production auth, route, validation and database transaction.
+# Application requests pass through production auth, validation and storage.
+# The optional audit handles only the transport boundary.
 def serve_fixture():
     import asyncio
+    import hashlib
     import json
     import os
     import socket
@@ -75,17 +76,102 @@ def serve_fixture():
     app = create_app()
     app.state.session_factory = sessions
     app.state.interaction_log = InteractionLog(sessions)
+    audit = work / "audit-collection"
+
+    class UnexpectedClassifier:
+        async def assess(self, *_args, **_kwargs):
+            (work / "classifier-called").touch()
+            raise AssertionError("collection invoked prompt assessment")
+
     if find_spec("app.services.native_prompt_decisions") is not None:
         from app.services.native_prompt_decisions import NativeDecisionService
 
+        classifier = UnexpectedClassifier() if audit.exists() else None
+        app.state.prompt_classifier_client = classifier
         app.state.native_decisions = NativeDecisionService(
-            sessions, None, process_id=uuid4()
+            sessions, classifier, process_id=uuid4()
         )
 
     async def boundary(scope, receive, send):
         path = scope["path"]
         with (work / "arrivals.jsonl").open("a") as f:
             print(json.dumps([scope["server"], scope["method"], path]), file=f)
+        collection = scope["method"] == "POST" and path in (
+            "/v1/collector/observations",
+            "/v2/collector/observations",
+            "/v1/collector/heartbeat",
+        )
+        audited = collection and audit.exists()
+        if audited:
+            messages = []
+            while True:
+                request = await receive()
+                if request["type"] == "http.disconnect":
+                    return
+                messages.append(request)
+                if not request.get("more_body"):
+                    break
+            body = b"".join(message["body"] for message in messages)
+            request = json.loads(body)
+            with (work / "collection-wire.jsonl").open("a") as f:
+                print(
+                    json.dumps(
+                        [
+                            path,
+                            request.get("version"),
+                            [row["ordinal"] for row in request.get("rows", [])],
+                            [
+                                hashlib.sha256(
+                                    json.dumps(
+                                        row["observation"], sort_keys=True
+                                    ).encode()
+                                ).hexdigest()
+                                for row in request.get("rows", [])
+                            ],
+                            b"canary" in body,
+                        ]
+                    ),
+                    file=f,
+                )
+            # Faults simulate an older or unavailable receiver at the transport
+            # boundary. Every normal request goes through the real application.
+            fault = work / "wire-refusal"
+            if path == "/v2/collector/observations" and fault.exists():
+                status = int(fault.read_text())
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": status,
+                        "headers": [
+                            (b"content-type", b"application/json"),
+                            (b"location", b"/unexpected-redirect"),
+                        ],
+                    }
+                )
+                if status == 302:
+                    # The sender must refuse from the redirect header even
+                    # if the peer withholds the rest of the reply.
+                    while fault.exists():
+                        await asyncio.sleep(0.01)
+                await send(
+                    {
+                        "type": "http.response.body",
+                        "body": (
+                            (work / "403-body").read_bytes()
+                            if status == 403
+                            else b'{"code":"unsupported_version"}'
+                        ),
+                    }
+                )
+                return
+            pending_messages = iter(messages)
+            real_receive = receive
+
+            async def replay_receive():
+                message = next(pending_messages, None)
+                return message if message is not None else await real_receive()
+
+            receive = replay_receive
         if path.endswith("/observations") and (work / "pause").exists():
             (work / "waiting").touch()
             for _ in range(300):
@@ -136,10 +222,22 @@ def serve_fixture():
             if message["type"] == "http.response.body" and not reported:
                 reported = True
                 outcomes = []
-                if status == 200 and path == "/v1/collector/observations":
+                if status == 200 and path in (
+                    "/v1/collector/observations",
+                    "/v2/collector/observations",
+                ):
                     outcomes = [
                         r["outcome"] for r in json.loads(message["body"])["results"]
                     ]
+                    if audited and (work / "wrong-receipt-version").exists():
+                        reply = json.loads(message["body"])
+                        reply["version"] = 1 if reply["version"] == 2 else 2
+                        message = {
+                            **message,
+                            "body": json.dumps(reply, separators=(",", ":")).encode(),
+                        }
+                if audited and b"canary" in message["body"]:
+                    (work / "response-content-seen").touch()
                 with (work / "routes.jsonl").open("a") as f:
                     print(
                         json.dumps(
@@ -149,12 +247,30 @@ def serve_fixture():
                     )
             await send(message)
 
-        await app(scope, receive, observe)
+        if audited and (work / "pre-v2-collector-routes").exists():
+            # The released receiver used these two exact routes. Run the real
+            # auth middleware so it generates the refusal for the approved token.
+            from app.auth import middleware
+            from unittest.mock import patch
+
+            with patch.object(
+                middleware,
+                "_COLLECTOR_WRITES",
+                {"/v1/collector/observations", "/v1/collector/heartbeat"},
+            ):
+                await app(scope, receive, observe)
+        else:
+            await app(scope, receive, observe)
 
     listener = socket.socket(fileno=int(sys.argv[2]))
     (work / "ready").touch()
     uvicorn.Server(
-        uvicorn.Config(boundary, lifespan="off", access_log=False, log_level="critical")
+        uvicorn.Config(
+            boundary,
+            lifespan="off",
+            access_log=audit.exists(),
+            log_level="info" if audit.exists() else "critical",
+        )
     ).run(sockets=[listener])
 
 
@@ -344,7 +460,7 @@ class Fleet:
 
 
 @pytest.fixture
-def fleet(tmp_path, installed):
+def fleet(tmp_path, installed, request):
     scratch = tempfile.TemporaryDirectory(dir=tmp_path)
     root = Path(scratch.name).resolve()
     for name in ("claude-session.jsonl", "claude-hooks.json"):
@@ -352,7 +468,21 @@ def fleet(tmp_path, installed):
         shutil.copyfile(ROOT / "tests/fixtures" / name, root / "sources" / name)
     assert SERVER is not None
     server = Path(SERVER)
-    with socket.socket() as listener:
+    audited = getattr(request, "param", None) == "audit-collection"
+    if audited:
+        (root / "audit-collection").touch()
+    with contextlib.ExitStack() as context:
+        listener = context.enter_context(socket.socket())
+        stdout = (
+            context.enter_context((root / "server.stdout").open("wb"))
+            if audited
+            else subprocess.DEVNULL
+        )
+        stderr = (
+            context.enter_context((root / "server.stderr").open("wb"))
+            if audited
+            else subprocess.DEVNULL
+        )
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         result = Fleet(root, installed, listener.getsockname()[1])
@@ -368,8 +498,8 @@ def fleet(tmp_path, installed):
             env={**env(root), "DB_URL": f"sqlite:///{root}/fixture.db"},
             pass_fds=[listener.fileno()],
             stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=stdout,
+            stderr=stderr,
         )
         try:
             assert proc.stdin is not None

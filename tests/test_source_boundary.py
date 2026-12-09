@@ -18,6 +18,7 @@ VENDOR_FILES = {
     "src/openaidr/guardrail/__init__.py",
     "src/openaidr/guardrail/hooks.py",
     "src/openaidr/sensor/__init__.py",
+    "src/openaidr/sensor/codex.py",
     "src/openaidr/sensor/collectors.py",
     "src/openaidr/sensor/spool.py",
     "packages/common/src/openaidr_common/__init__.py",
@@ -57,6 +58,12 @@ def test_vendored_paths_are_pinned_with_reusable_change_ancestry():
     assert actual_paths == VENDOR_FILES | {"source-lock.json"}
     assert lock["files"]["src/openaidr/sensor/collectors.py"]["upstream_sha256"] == (
         "d3b44aef9dac7862a527ba2f2d5c327fb1d2d2b49cc406ba543729d86238414e"
+    )
+    codex = lock["files"]["src/openaidr/sensor/codex.py"]
+    assert codex["upstream_path"] == "src/openaidr/sensor/collectors.py"
+    assert (
+        codex["upstream_sha256"]
+        == lock["files"][codex["upstream_path"]]["upstream_sha256"]
     )
     assert lock["files"]["src/openaidr/sensor/spool.py"]["upstream_sha256"] == (
         "0318c76986fb05328f32ad750bd82991fcd66406264a6b6f9fe1d8796b811c0c"
@@ -122,6 +129,16 @@ assert modules == {
     "openaidr.sensor", "openaidr.sensor.collectors", "tidewall_collector",
     "tidewall_collector.projection",
 }, modules
+from tidewall_collector.codex_transcript import parse_snapshot
+rows = parse_snapshot(
+    b'{"type":"session_meta","payload":{"id":"qual", "cli_version":"0.174.0"}}' + bytes([10]),
+    key=key, source_id=UUID("12345678-abcd-4000-8000-000000000004"), adapter_version="1.0.0",
+).observations
+assert [row["kind"] for row in rows] == ["session.start"]
+assert {name for name in sys.modules if name.startswith(("openaidr", "tidewall_collector"))} - modules == {
+    "openaidr.sensor.codex", "tidewall_collector.admission", "tidewall_collector.transcript_contract",
+    "tidewall_collector.codex_transcript",
+}
 for module in tuple(sys.modules):
     if module.split(".")[0] not in sys.stdlib_module_names:
         assert module.split(".")[0] in {"openaidr", "tidewall_collector", "__main__"}, module
